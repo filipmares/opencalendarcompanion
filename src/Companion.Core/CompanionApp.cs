@@ -8,9 +8,6 @@ public static class CompanionApp
     // configure wires the app's own web messages onto the popup before it loads.
     public static void Run(AppInfo app, Action<PopupForm, OwaTokenProvider> configure)
     {
-        // When launched from a pinned taskbar icon the cursor is still on that icon; remember it
-        // so the popup opens there once the app is ready.
-        var launchPoint = Cursor.Position;
         using var mutex = new Mutex(true, $@"Local\{app.Id}", out var first);
         using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{app.Id}.Show");
         if (!first) { showSignal.Set(); return; }
@@ -18,6 +15,8 @@ public static class CompanionApp
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        // Capture after PerMonitorV2 so launchPoint is in physical screen coordinates.
+        var launchPoint = Cursor.Position;
         var background = Environment.GetCommandLineArgs().Contains("--background");
         Application.Run(new TrayContext(app, configure, showSignal, exitSignal, background ? null : launchPoint));
     }
@@ -74,7 +73,7 @@ sealed class TrayContext : ApplicationContext
             configure(popup, tokens);
             popup.FormClosed += (_, _) => ExitThread(); // "Close window" from the taskbar quits the app
             await popup.InitAsync(env);
-            if (showAt != null) popup.ShowPopup(showAt);
+            if (showAt != null) await popup.ShowInitialPopupAsync(showAt.Value);
         }
         catch (WebView2RuntimeNotFoundException)
         {

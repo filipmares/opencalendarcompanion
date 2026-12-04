@@ -95,41 +95,103 @@ public sealed class PopupForm : Form
 
     Point? lastAnchor;
 
+    // Cold-start open: prefer our actual taskbar button on the launch/cursor monitor, falling back
+    // to launchPoint (if on a taskbar) and finally the taskbar-adjacent corner.
+    public async Task ShowInitialPopupAsync(Point launchPoint)
+    {
+        var screens = TaskbarPlacement.GetScreens(DeviceDpi);
+        var launchScreen = TaskbarPlacement.GetScreenForPoint(screens, launchPoint);
+        var launchOnTaskbar = TaskbarPlacement.IsPointOnTaskbar(launchScreen.Layout, launchPoint);
+        var preferred = launchOnTaskbar ? launchScreen : TaskbarPlacement.GetScreenForPoint(screens, Cursor.Position);
+        var candidates = launchOnTaskbar
+            ? (launchScreen.TaskbarHwnd != IntPtr.Zero ? new List<ScreenTarget> { launchScreen } : new List<ScreenTarget>())
+            : TaskbarPlacement.OrderTargets(screens, preferred.HMonitor);
+
+        var hiddenBefore = lastHidden;
+        var found = await TaskbarPlacement.FindTaskbarButtonAsync(candidates, app);
+        if (IsDisposed || Disposing || IsOpen || lastHidden != hiddenBefore) return;
+
+        if (found is { } match)
+        {
+            lastAnchor = match.Anchor;
+            ShowAt(match.Target.Layout, match.Anchor);
+        }
+        else if (launchOnTaskbar)
+        {
+            lastAnchor = launchPoint;
+            ShowAt(launchScreen.Layout, launchPoint);
+        }
+        else
+        {
+            ShowAt(preferred.Layout, null);
+        }
+    }
+
     public void ShowPopupFromLauncher()
     {
         var cursor = Cursor.Position;
-        var onTaskbar = !Screen.FromPoint(cursor).WorkingArea.Contains(cursor);
-        ShowPopup(screenPreference.LauncherAnchor(cursor, onTaskbar));
+        var screens = TaskbarPlacement.GetScreens(DeviceDpi);
+        var onTaskbar = TaskbarPlacement.IsPointOnTaskbar(TaskbarPlacement.GetScreenForPoint(screens, cursor).Layout, cursor);
+        ShowPopup(screenPreference.LauncherAnchor(cursor, onTaskbar), screens);
     }
 
-    // anchor: where the user clicked (taskbar button, tray icon, or the pinned icon that launched us).
-    // If it's on the taskbar, the popup opens right next to it; otherwise it goes in the corner.
-    public void ShowPopup(Point? anchor = null)
+    // anchor: where the user clicked (taskbar button, tray icon, or a second-instance launch).
+    // If it's on a taskbar, anchor right next to it; otherwise stay on the last-used monitor and reuse
+    // lastAnchor or locate our taskbar button.
+    public void ShowPopup(Point? anchor = null) => ShowPopup(anchor, TaskbarPlacement.GetScreens(DeviceDpi));
+
+    void ShowPopup(Point? anchor, IReadOnlyList<ScreenTarget> screens)
     {
-        var screen = Screen.FromPoint(screenPreference.Select(anchor, Cursor.Position));
-        screenPreference.Remember(screen.Bounds.Location);
-        var wa = screen.WorkingArea;
-        var scale = DeviceDpi / 96.0;
-        var margin = (int)(12 * scale);
-        var w = (int)(420 * scale);
-        var h = Math.Min((int)(720 * scale), wa.Height - margin * 2);
-        var x = wa.Left > screen.Bounds.Left ? wa.Left + margin : wa.Right - w - margin;
-        var y = wa.Top > screen.Bounds.Top ? wa.Top + margin : wa.Bottom - h - margin;
-        if (anchor is { } a && screen.Bounds.Contains(a) && !wa.Contains(a)) lastAnchor = a;
-        else if (anchor != null) lastAnchor = null;
-        if (lastAnchor is { } p && screen.Bounds.Contains(p))
+        if (anchor is { } a)
         {
-            var horizontalTaskbar = wa.Width == screen.Bounds.Width;
-            if (horizontalTaskbar) x = Math.Clamp(p.X - w / 2, wa.Left + margin, wa.Right - w - margin);
-            else y = Math.Clamp(p.Y - h / 2, wa.Top + margin, wa.Bottom - h - margin);
+            var clickScreen = TaskbarPlacement.GetScreenForPoint(screens, a);
+            if (TaskbarPlacement.IsPointOnTaskbar(clickScreen.Layout, a))
+            {
+                lastAnchor = a;
+                ShowAt(clickScreen.Layout, a);
+                return;
+            }
         }
+
+        var targetScreen = TaskbarPlacement.GetScreenForPoint(screens, screenPreference.Select(null, anchor ?? Cursor.Position));
+
+        if (lastAnchor is { } saved)
+        {
+            var savedScreen = TaskbarPlacement.GetScreenForPoint(screens, saved);
+            if (savedScreen.HMonitor == targetScreen.HMonitor && TaskbarPlacement.IsPointOnTaskbar(savedScreen.Layout, saved))
+            {
+                ShowAt(savedScreen.Layout, saved);
+                return;
+            }
+            lastAnchor = null;
+        }
+
+        var candidates = screenPreference.HasPreference
+            ? (targetScreen.TaskbarHwnd != IntPtr.Zero ? new List<ScreenTarget> { targetScreen } : new List<ScreenTarget>())
+            : TaskbarPlacement.OrderTargets(screens, targetScreen.HMonitor);
+        if (TaskbarPlacement.FindTaskbarButtonSync(candidates, app) is { } match)
+        {
+            lastAnchor = match.Anchor;
+            ShowAt(match.Target.Layout, match.Anchor);
+            return;
+        }
+
+        ShowAt(targetScreen.Layout, null);
+    }
+
+    void ShowAt(MonitorLayout monitor, Point? anchor)
+    {
+        screenPreference.Remember(monitor.Bounds.Location);
+        var bounds = TaskbarPlacement.CalculateBounds(monitor, anchor);
 
         // Cloak while restoring so the window doesn't flash at its old spot or play the restore animation.
         Cloak(true);
         restoring = true;
         if (!Visible) Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-        Bounds = new Rectangle(x, y, w, h);
+        Bounds = bounds;
+        // Crossing to a monitor with different DPI triggers WM_DPICHANGED and rescales Bounds; reapply once settled.
+        if (Bounds != bounds) Bounds = bounds;
         restoring = false;
         Cloak(false);
         Activate();
@@ -251,6 +313,7 @@ internal sealed class PopupScreenPreference
 {
     Point? lastScreenPoint;
 
+    internal bool HasPreference => lastScreenPoint.HasValue;
     internal Point? LauncherAnchor(Point cursor, bool onTaskbar = false) =>
         onTaskbar || lastScreenPoint is null ? cursor : null;
     internal Point Select(Point? anchor, Point cursor) => anchor ?? lastScreenPoint ?? cursor;
