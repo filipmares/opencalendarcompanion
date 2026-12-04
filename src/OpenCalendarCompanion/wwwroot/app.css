@@ -10,6 +10,10 @@
   --text-3: #adadad;
   --brand: #479ef5;
   --now: #e37d80;
+  --tt-bg: #2b2b2b;
+  --tt-border: #4d4d4d;
+  --tt-shadow: 0 8px 24px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .35);
+  --tt-badge-bg: rgba(255, 255, 255, .1);
   --hour: 64px;
   color-scheme: dark;
 }
@@ -17,7 +21,11 @@
   :root {
     --bg: #f5f5f5; --grid-bg: #ffffff; --surface: #ffffff; --surface-hover: #f0f0f0;
     --border: #d1d1d1; --line: #e6e6e6; --text: #242424; --text-2: #424242; --text-3: #616161;
-    --brand: #0f6cbd; --now: #c50f1f; color-scheme: light;
+    --brand: #0f6cbd; --now: #c50f1f;
+    --tt-bg: #ffffff; --tt-border: #d1d1d1;
+    --tt-shadow: 0 8px 24px rgba(0, 0, 0, .16), 0 2px 6px rgba(0, 0, 0, .08);
+    --tt-badge-bg: rgba(0, 0, 0, .06);
+    color-scheme: light;
   }
 }
 
@@ -178,3 +186,25 @@ main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction
 .menu button { display: block; width: 100%; text-align: left; padding: 7px 12px; border-radius: 4px; }
 .menu button:hover, .menu button:focus { background: var(--surface-hover); outline: none; }
 .menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
+
+.tooltip {
+  position: fixed; z-index: 35; max-width: min(310px, calc(100vw - 16px)); min-width: 170px;
+  padding: 9px 12px; border-radius: 8px;
+  background: var(--tt-bg); color: var(--text); border: 1px solid var(--tt-border);
+  box-shadow: var(--tt-shadow); font-size: 13px; line-height: 1.4; pointer-events: none;
+}
+.tooltip::before, .tooltip::after {
+  content: ""; position: absolute; left: var(--arrow-x, 50%); transform: translateX(-50%);
+  width: 0; height: 0; border-style: solid;
+}
+.tooltip[data-pos="bottom"]::before { top: -7px; border-width: 0 7px 7px 7px; border-color: transparent transparent var(--tt-border) transparent; }
+.tooltip[data-pos="bottom"]::after { top: -6px; border-width: 0 6px 6px 6px; border-color: transparent transparent var(--tt-bg) transparent; }
+.tooltip[data-pos="top"]::before { bottom: -7px; border-width: 7px 7px 0 7px; border-color: var(--tt-border) transparent transparent transparent; }
+.tooltip[data-pos="top"]::after { bottom: -6px; border-width: 6px 6px 0 6px; border-color: var(--tt-bg) transparent transparent transparent; }
+.tt-head { display: flex; align-items: flex-start; gap: 8px; }
+.tt-bar { width: 3px; align-self: stretch; border-radius: 2px; background: var(--accent, var(--brand)); flex: none; margin: 2px 0; }
+.tt-content { min-width: 0; flex: 1; }
+.tt-subject { font-weight: 600; font-size: 13.5px; color: var(--text); overflow-wrap: anywhere; }
+.tt-time { margin-top: 2px; color: var(--text-2); font-size: 12.5px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tt-status { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--tt-badge-bg); color: var(--text-2); }
+.tt-meta { margin-top: 4px; color: var(--text-3); font-size: 12px; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 1px; }

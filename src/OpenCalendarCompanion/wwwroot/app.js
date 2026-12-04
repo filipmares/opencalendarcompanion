@@ -188,6 +188,7 @@ function eventsOn(day, list = state.events) {
 
 // ---------- rendering ----------
 function render(scroll) {
+  hideTooltip();
   renderHeader();
   renderWeek();
   if (state.query) renderSearch();
@@ -238,9 +239,10 @@ function renderDay(scroll) {
   const timed = list.filter((e) => !allDay.includes(e));
 
   $("allDay").replaceChildren(...allDay.map((ev) =>
-    h("div", { class: ["event", "compact", ...statusClasses(ev)].join(" "), style: colorVars(ev), tabindex: 0,
-      onclick: () => openEvent(ev), oncontextmenu: (e) => eventMenu(e, ev) },
-      h("span", { class: "line" }, h("span", { class: "t" }, ev.subject)))));
+    attachTooltip(h("div", { class: ["event", "compact", ...statusClasses(ev)].join(" "), style: colorVars(ev), tabindex: 0,
+      onclick: () => openEvent(ev), oncontextmenu: (e) => eventMenu(e, ev),
+      onkeydown: (e) => { if (e.key === "Enter") openEvent(ev); } },
+      h("span", { class: "line" }, h("span", { class: "t" }, ev.subject))), ev)));
 
   const grid = h("div", { class: "grid" });
   for (let hr = 0; hr < 24; hr++) {
@@ -282,13 +284,13 @@ function renderDay(scroll) {
       body.push(joinButton(ev, iconOnly));
     }
     if (ev.isRecurring && height >= 56 && pxWidth > 80) body.push(icon("recur", "recur"));
-    grid.append(h("div", {
+    grid.append(attachTooltip(h("div", {
       class: cls.join(" "), tabindex: 0, role: "button", "aria-label": `${ev.subject}, ${fmtTime.format(ev.s)} to ${fmtTime.format(ev.e)}`,
       style: { ...colorVars(ev), top: top + "px", height: height + "px",
         left: `calc(${it.col / it.cols * 100}% + 1px)`, width: `calc(${it.span / it.cols * 100}% - 3px)` },
       onclick: () => openEvent(ev), oncontextmenu: (e) => eventMenu(e, ev),
       onkeydown: (e) => { if (e.key === "Enter") openEvent(ev); },
-    }, body));
+    }, body), ev));
   }
 
   const now = new Date();
@@ -354,13 +356,13 @@ function agendaList(groups, emptyText) {
     wrap.append(h("div", { class: "ag-day" + (sameDay(day, today) ? " today" : "") }, label));
     for (const ev of list) {
       const time = ev.isAllDay ? "All day" : fmtTime.format(ev.s);
-      wrap.append(h("div", { class: ["ag-item", ...statusClasses(ev)].join(" "), role: "button", tabindex: 0, style: colorVars(ev),
+      wrap.append(attachTooltip(h("div", { class: ["ag-item", ...statusClasses(ev)].join(" "), role: "button", tabindex: 0, style: colorVars(ev),
         onclick: () => openEvent(ev), oncontextmenu: (e) => eventMenu(e, ev), onkeydown: (e) => { if (e.key === "Enter") openEvent(ev); } },
         h("div", { class: "ag-time" }, time, ev.isAllDay ? null : h("div", { class: "sub" }, fmtTime.format(ev.e))),
         h("div", { class: "ag-bar" }),
         h("div", { class: "ag-body" }, h("div", { class: "t" }, ev.subject),
           details(ev).length ? h("div", { class: "sub" }, details(ev).join(" · ")) : null),
-        ev.joinUrl ? joinButton(ev) : null));
+        ev.joinUrl ? joinButton(ev) : null), ev));
     }
   }
   if (!wrap.children.length) wrap.append(h("div", { class: "empty" }, emptyText));
@@ -427,8 +429,100 @@ function renderUpNext() {
     h("span", { class: "subject" }, ev.subject),
     ...(started ? [] : [h("span", { class: "when" }, `Starts in ${duration(ev.s - new Date())}`)]));
   el.onclick = () => (ev.joinUrl ? join(ev) : openEvent(ev));
-  el.title = ev.joinUrl ? "Join" : "Open";
+  el.setAttribute("aria-label", `${ev.joinUrl ? "Join" : "Open"} ${ev.subject}`);
+  attachTooltip(el, ev);
   el.hidden = false;
+}
+
+// ---------- tooltips ----------
+let ttTimer = 0, ttTarget = null;
+
+function tooltipTime(ev) {
+  return (ev.isAllDay || ev.e - ev.s >= DAY) ? "All day" : `${fmtTime.format(ev.s)} – ${fmtTime.format(ev.e)}`;
+}
+
+function hideTooltip() {
+  clearTimeout(ttTimer);
+  ttTimer = 0;
+  if (ttTarget) {
+    ttTarget.removeAttribute("aria-describedby");
+    ttTarget = null;
+  }
+  $("tooltip").hidden = true;
+}
+
+function showTooltip(target, ev) {
+  clearTimeout(ttTimer);
+  ttTimer = 0;
+  if (!target || !target.isConnected || !$("menu").hidden) return;
+  if (ttTarget && ttTarget !== target) ttTarget.removeAttribute("aria-describedby");
+  ttTarget = target;
+  target.setAttribute("aria-describedby", "tooltip");
+
+  const el = $("tooltip");
+  const s = statusClasses(ev).find((c) => c !== "past");
+  const status = s ? s[0].toUpperCase() + s.slice(1) : null;
+  const extra = details(ev);
+  el.style.setProperty("--accent", colorVars(ev)["--accent"]);
+  el.replaceChildren(h("div", { class: "tt-head" },
+    h("div", { class: "tt-bar" }),
+    h("div", { class: "tt-content" },
+      h("div", { class: "tt-subject" }, ev.subject),
+      h("div", { class: "tt-time" }, h("span", null, tooltipTime(ev)), status ? h("span", { class: "tt-status" }, status) : null),
+      extra.length ? h("div", { class: "tt-meta" }, ...extra.map((x) => h("span", null, x))) : null)));
+
+  el.hidden = false;
+  const tr = target.getBoundingClientRect();
+  const scroller = target.closest("#scroller");
+  const sr = scroller && scroller.getBoundingClientRect();
+  const trTop = sr ? Math.max(tr.top, sr.top) : tr.top;
+  const trBottom = sr ? Math.min(tr.bottom, sr.bottom) : tr.bottom;
+  const tip = el.getBoundingClientRect();
+  const gap = 8, margin = 8;
+  const minTop = sr ? sr.top + margin : margin;
+
+  let pos = "bottom";
+  let top = trBottom + gap;
+  if (top + tip.height > innerHeight - margin) {
+    const above = trTop - gap - tip.height;
+    if (above >= minTop || above > innerHeight - margin - (trBottom + gap)) {
+      pos = "top";
+      top = Math.max(minTop, above);
+    } else {
+      top = Math.max(minTop, innerHeight - margin - tip.height);
+    }
+  }
+
+  const centerX = tr.left + tr.width / 2;
+  const left = Math.max(margin, Math.min(centerX - tip.width / 2, innerWidth - margin - tip.width));
+  const arrowX = Math.max(14, Math.min(tip.width - 14, centerX - left));
+
+  el.dataset.pos = pos;
+  el.style.left = left + "px";
+  el.style.top = top + "px";
+  el.style.setProperty("--arrow-x", arrowX + "px");
+}
+
+function scheduleTooltip(target, ev) {
+  clearTimeout(ttTimer);
+  ttTimer = 0;
+  if (!$("menu").hidden) return;
+  ttTimer = setTimeout(() => { ttTimer = 0; showTooltip(target, ev); }, 350);
+}
+
+function attachTooltip(el, ev) {
+  el._ttEvent = ev;
+  if (el._ttBound) return el;
+  el._ttBound = true;
+  el.addEventListener("mouseover", (e) => {
+    if (e.target.closest(".join")) { hideTooltip(); return; }
+    if (ttTarget !== el && !ttTimer) scheduleTooltip(el, el._ttEvent);
+  });
+  el.addEventListener("mouseleave", () => { if (ttTarget === el || ttTimer) hideTooltip(); });
+  el.addEventListener("mousedown", hideTooltip);
+  el.addEventListener("focus", () => { if (el.matches(":focus-visible")) showTooltip(el, el._ttEvent); });
+  el.addEventListener("blur", () => { if (ttTarget === el) hideTooltip(); });
+  return el;
 }
 
 // ---------- month picker ----------
@@ -464,6 +558,7 @@ function toast(text) {
 }
 
 function showMenu(x, y, items) {
+  hideTooltip();
   const el = $("menu");
   el.replaceChildren(...items.filter(Boolean).map((it) => it === "-" ? h("hr") :
     h("button", { role: "menuitem", onclick: () => { hideMenu(); it[1](); } }, it[0])));
@@ -523,6 +618,7 @@ document.addEventListener("keydown", (e) => {
   const inInput = e.target.tagName === "INPUT";
   if (e.key === "Escape") {
     if (!$("menu").hidden) hideMenu();
+    else if (!$("tooltip").hidden) hideTooltip();
     else if (!$("monthPicker").hidden) $("dateHeading").click();
     else if (state.query || (inInput && e.target.value)) { $("search").value = ""; state.query = ""; render(true); }
     else send({ type: "hide" });
@@ -531,6 +627,8 @@ document.addEventListener("keydown", (e) => {
   else if (!inInput && e.key.toLowerCase() === "t") $("today").click();
   else if (e.ctrlKey && e.key.toLowerCase() === "f") { e.preventDefault(); $("search").focus(); }
 });
+$("scroller").addEventListener("scroll", hideTooltip, { passive: true });
+addEventListener("blur", hideTooltip);
 dark.addEventListener("change", () => render());
 addEventListener("resize", () => render());
 
