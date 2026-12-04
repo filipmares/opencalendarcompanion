@@ -144,7 +144,8 @@ async function ensure(force = false) {
   const range = { start: addDays(need.start, -7), end: addDays(need.start, 35) };
   const req = load(range.start, range.end);
   state.loading = req;
-  const slow = setTimeout(() => { if (state.loading === req && !state.events.length) showStatus("Signing in to Microsoft 365…"); }, 1500);
+  if (state.error !== null) { state.error = null; showStatus(null); }
+  const slow = setTimeout(() => { if (state.loading === req && !state.loadedAt) showStatus("Signing in to Microsoft 365…"); }, 1500);
   try {
     const data = await req;
     if (state.loading !== req) return;
@@ -152,7 +153,6 @@ async function ensure(force = false) {
     state.events = data.events.map(parseEvent);
     state.categories = data.categories || {};
     state.loadedAt = Date.now();
-    state.error = null;
     showStatus(null);
   } catch (err) {
     if (state.loading !== req) return;
@@ -173,16 +173,18 @@ function refresh(force) {
 function onShown() {
   if (Date.now() - state.lastShown > 10 * 60000) select(startOfDay(new Date()), false);
   state.lastShown = Date.now();
-  if (Date.now() - state.loadedAt > 60000) ensure(true);
+  if (!state.loading && Date.now() - state.loadedAt > 60000) ensure(true);
   render(true);
 }
 
 function showStatus(text, retry) {
   const el = $("status");
   el.replaceChildren();
-  if (!text) { el.hidden = true; return; }
-  el.append(text);
-  if (retry) el.append(" ", h("a", { onclick: () => ensure(true) }, "Try again"));
+  if (!text) { el.hidden = true; el.className = "status"; return; }
+  el.className = retry ? "status is-error" : "status";
+  if (!retry) el.append(h("span", { class: "status-spinner", "aria-hidden": "true" }));
+  el.append(h("span", { class: "status-text" }, text));
+  if (retry) el.append(" ", h("button", { type: "button", class: "status-action", onclick: () => ensure(true) }, "Try again"));
   el.hidden = false;
 }
 

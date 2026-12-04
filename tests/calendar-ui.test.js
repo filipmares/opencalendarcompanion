@@ -94,6 +94,16 @@ function calendar(storage = new Map(), saveError = null) {
       onMessage({ data: { type: "data", id: request.id, events, categories: {} } });
       await Promise.resolve();
     },
+    fail: async (message, request = messages.filter((m) => m.type === "load").at(-1)) => {
+      onMessage({ data: { type: "error", id: request.id, message } });
+      await Promise.resolve();
+    },
+    emit: (data) => onMessage({ data }),
+    flushTimers: (delay) => {
+      for (const [id, timer] of [...timers]) {
+        if (timer.delay === delay) { timers.delete(id); timer.fn(); }
+      }
+    },
     search: (query) => {
       get("search").value = query;
       get("search").listeners.input({ target: get("search") });
@@ -206,3 +216,58 @@ test("search honors toggles while loading and uses the complete cached results w
   assert.equal(app.read("state.search.events"), cachedSearch);
   assert.equal(app.messages.length, loads);
 });
+
+test("slow startup status pill shows only before first load and skips duplicate shown loads", async () => {
+  const app = calendar();
+  assert.equal(app.messages.filter((m) => m.type === "load").length, 1);
+
+  // Popup shown during cold start should not fire a duplicate load.
+  app.emit({ type: "shown" });
+  assert.equal(app.messages.filter((m) => m.type === "load").length, 1);
+
+  app.flushTimers(1500);
+  const status = app.get("status");
+  assert.equal(status.hidden, false);
+  assert.equal(status.className, "status");
+  assert.equal(countClass(status, "status-spinner"), 1);
+  assert.match(status.textContent, /Signing in to Microsoft 365…/);
+
+  // Empty calendar still marks initial load complete so slow refreshes do not re-show sign-in status.
+  await app.reply([]);
+  assert.equal(status.hidden, true);
+  app.choose("more", "Refresh");
+  app.flushTimers(1500);
+  assert.equal(status.hidden, true);
+});
+
+test("load failure shows an error pill with a Try again button that clears stale error on retry", async () => {
+  const app = calendar();
+  await app.fail("");
+
+  const status = app.get("status");
+  assert.equal(status.hidden, false);
+  assert.equal(status.className, "status is-error");
+  assert.equal(countClass(status, "status-spinner"), 0);
+  assert.equal(status.textContent, "Couldn't load your calendar. Try again");
+  const retry = status.querySelector("button");
+  assert.ok(retry, "Expected Try again button");
+  assert.equal(retry.attributes.type, "button");
+  assert.equal(retry.textContent, "Try again");
+
+  const beforeRetry = app.messages.length;
+  retry.click();
+  assert.equal(app.messages.length, beforeRetry + 1);
+  assert.equal(status.hidden, true);
+  assert.equal(status.className, "status");
+
+  // Reopening after a settled failed load retries once state.loading is cleared.
+  await app.fail("HTTP 503");
+  const beforeShown = app.messages.length;
+  app.emit({ type: "shown" });
+  assert.equal(app.messages.length, beforeShown + 1);
+  assert.equal(status.hidden, true);
+
+  await app.reply(events);
+  assert.equal(status.hidden, true);
+});
+
