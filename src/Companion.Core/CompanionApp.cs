@@ -45,6 +45,7 @@ sealed class TrayContext : ApplicationContext
         var menu = new ContextMenuStrip();
         menu.Items.Add($"{app.OpenLabel}\tCtrl+Alt+{app.Hotkey}", null, (_, _) => popup?.ShowPopup());
         menu.Items.Add("Refresh", null, (_, _) => popup?.RequestRefresh());
+        menu.Items.Add(DockMenu());
         menu.Items.Add("Sign in...", null, (_, _) => { tokens?.ShowForSignIn(); popup?.RequestRefresh(); });
         menu.Items.Add(startup);
         menu.Items.Add("Switch account...", null, async (_, _) => { if (tokens != null) await tokens.SwitchAccountAsync(); popup?.RequestRefresh(); });
@@ -72,6 +73,7 @@ sealed class TrayContext : ApplicationContext
             popup = new PopupForm(app);
             configure(popup, tokens);
             popup.FormClosed += (_, _) => ExitThread(); // "Close window" from the taskbar quits the app
+            popup.FindTaskbarButton(showAt ?? Cursor.Position);
             await popup.InitAsync(env);
             if (showAt != null) await popup.ShowInitialPopupAsync(showAt.Value);
         }
@@ -85,6 +87,22 @@ sealed class TrayContext : ApplicationContext
             MessageBox.Show($"{app.Name} couldn't start.\n\n" + ex.Message, app.Name);
             ExitThread();
         }
+    }
+
+    ToolStripMenuItem DockMenu()
+    {
+        var dock = new ToolStripMenuItem("Dock as sidebar");
+        void Add(string text, Func<PopupForm, bool> isChecked, Action<PopupForm> click)
+        {
+            var item = new ToolStripMenuItem(text, null, (_, _) => { if (popup != null) click(popup); });
+            dock.DropDownItems.Add(item);
+            dock.DropDownOpening += (_, _) => item.Checked = popup != null && isChecked(popup);
+        }
+        Add("Left", p => p.DockSide == "left", p => p.SetDock("left", p.DockAutoHide));
+        Add("Right", p => p.DockSide == "right", p => p.SetDock("right", p.DockAutoHide));
+        Add("Auto-hide", p => p.DockAutoHide, p => p.SetDock(p.DockSide == "" ? "right" : p.DockSide, !p.DockAutoHide));
+        Add("Undock", _ => false, p => p.SetDock("", p.DockAutoHide));
+        return dock;
     }
 
     bool IsStartupEnabled() => Registry.CurrentUser.OpenSubKey(RunKey)?.GetValue(app.Id) != null;

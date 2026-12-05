@@ -79,6 +79,16 @@ main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
 .avatar.big { width: 72px; height: 72px; font-size: 26px; }
 .avatar.small { width: 28px; height: 28px; font-size: 11px; }
+.meeting-card { display: flex; align-items: center; gap: 14px; width: calc(100% - 24px); margin: 10px 12px 6px; padding: 12px 14px; text-align: left; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.meeting-card:hover { background: var(--surface-hover); }
+.meeting-card .info { flex: 1; min-width: 0; }
+.meeting-card .name { font-weight: 600; }
+.meeting-card .sub { color: var(--text-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meeting-faces { display: flex; flex: none; }
+.meeting-faces .avatar { box-shadow: 0 0 0 2px var(--surface); }
+.meeting-faces .avatar + .avatar { margin-left: -10px; }
+.avatar.more-faces { --c: var(--surface-hover); color: var(--text); }
+.meeting-title { padding: 8px 16px 8px; font-size: 16px; font-weight: 600; }
 
 .back { display: flex; align-items: center; gap: 6px; margin: 8px 8px 0; padding: 6px 10px; border-radius: 6px; color: var(--text-2); }
 .back:hover { background: var(--surface-hover); color: var(--text); }

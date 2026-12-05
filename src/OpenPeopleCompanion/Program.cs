@@ -21,6 +21,7 @@ static class Program
                     m.TryGetProperty("full", out var full) && full.GetBoolean() ? PeopleSource.MaxManagerLevels : PeopleSource.InitialManagerLevels,
                     progress => popup.Post(new { type = "orgProgress", id = m.GetProperty("id").GetInt32(), progress }))),
                 "recent" => popup.ReplyAsync(m, async () => await source.RecentAsync(PopupForm.Str(m, "me"))),
+                "meeting" => popup.ReplyAsync(m, async () => (object?)await source.CurrentMeetingAsync() ?? ""),
                 "photo" => popup.ReplyAsync(m, async () => (object?)await source.PhotoAsync(PopupForm.Str(m, "email")) ?? ""),
                 "reset" => Task.Run(source.Reset),
                 _ => Task.CompletedTask,

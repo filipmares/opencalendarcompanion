@@ -10,7 +10,7 @@ namespace Companion;
 // The borderless popup, like the original companion apps. It lives on the taskbar:
 // "hidden" means minimized, so its taskbar button (pinnable) is always there. Clicking the
 // button restores it right above the button; clicking it again or clicking away minimizes it.
-public sealed class PopupForm : Form
+public sealed partial class PopupForm : Form
 {
     const int HotkeyId = 1;
     const int WM_SYSCOMMAND = 0x0112, SC_MINIMIZE = 0xF020, SC_RESTORE = 0xF120;
@@ -36,7 +36,27 @@ public sealed class PopupForm : Form
         BackColor = Color.FromArgb(0x1F, 0x1F, 0x1F);
         Icon = AppIcon.Get();
         Controls.Add(view);
-        if (Environment.GetEnvironmentVariable("OCC_PIN") != "1") Deactivate += (_, _) => HidePopup();
+        if (Environment.GetEnvironmentVariable("OCC_PIN") == "1") keepOpen = true;
+        Deactivate += (_, _) => { if (!keepOpen) HidePopup(); };
+    }
+
+    // Keep open: a normal window that stays put when you click away and can be dragged by its header.
+    bool keepOpen;
+    Rectangle? keptBounds;
+
+    void SetKeepOpen(bool on)
+    {
+        keepOpen = on;
+        TopMost = !on;
+        if (!on) keptBounds = null;
+    }
+
+    void BeginDrag()
+    {
+        if (!keepOpen || !IsOpen) return;
+        ReleaseCapture();
+        SendMessage(Handle, 0x00A1, 2, 0); // WM_NCLBUTTONDOWN on HTCAPTION: Windows moves the window until release
+        keptBounds = Bounds;
     }
 
     // WS_MINIMIZEBOX | WS_SYSMENU let the taskbar button minimize and restore a borderless window.
@@ -45,7 +65,7 @@ public sealed class PopupForm : Form
         get { var cp = base.CreateParams; cp.Style |= 0x00020000 | 0x00080000; return cp; }
     }
 
-    public bool IsOpen => Visible && WindowState != FormWindowState.Minimized;
+    public bool IsOpen => Visible && WindowState != FormWindowState.Minimized && !collapsed && (!Docked || ActiveForm == this);
 
     public async Task InitAsync(CoreWebView2Environment env)
     {
@@ -63,6 +83,7 @@ public sealed class PopupForm : Form
         cw.Settings.IsZoomControlEnabled = false;
         cw.WebMessageReceived += OnMessage;
         cw.NewWindowRequested += (_, e) => { e.Handled = true; OpenUrl(e.Uri); };
+        cw.NavigationCompleted += (_, _) => Post(new { type = "dock", side = dock, autoHide });
         cw.Navigate($"https://{app.VirtualHost}/index.html");
         WindowState = FormWindowState.Minimized;
         Opacity = 1;
@@ -70,6 +91,7 @@ public sealed class PopupForm : Form
         var corner = 2; // DWMWCP_ROUND
         DwmSetWindowAttribute(Handle, 33, ref corner, sizeof(int));
         RegisterHotKey(Handle, HotkeyId, 0x0001 | 0x0002 | 0x4000, (uint)app.Hotkey); // Ctrl+Alt+key, no repeat
+        LoadDock();
     }
 
     static CoreWebView2WebResourceResponse ServeEmbedded(CoreWebView2Environment env, AppInfo app, string url)
@@ -94,104 +116,78 @@ public sealed class PopupForm : Form
     }
 
     Point? lastAnchor;
+    // Our pinned taskbar button, looked up once off the UI thread, for opens that don't start from a taskbar click.
+    Task<Point?>? taskbarButton;
 
-    // Cold-start open: prefer our actual taskbar button on the launch/cursor monitor, falling back
-    // to launchPoint (if on a taskbar) and finally the taskbar-adjacent corner.
+    public void FindTaskbarButton(Point preferred) => taskbarButton = TaskbarPlacement.FindButtonAsync(preferred);
+
+    // First open after a cold start. Launched from the pinned button, the cursor is still on it; otherwise
+    // (Start menu, shortcut) open above the button if the lookup finds it in time.
     public async Task ShowInitialPopupAsync(Point launchPoint)
     {
-        var screens = TaskbarPlacement.GetScreens(DeviceDpi);
-        var launchScreen = TaskbarPlacement.GetScreenForPoint(screens, launchPoint);
-        var launchOnTaskbar = TaskbarPlacement.IsPointOnTaskbar(launchScreen.Layout, launchPoint);
-        var preferred = launchOnTaskbar ? launchScreen : TaskbarPlacement.GetScreenForPoint(screens, Cursor.Position);
-        var candidates = launchOnTaskbar
-            ? (launchScreen.TaskbarHwnd != IntPtr.Zero ? new List<ScreenTarget> { launchScreen } : new List<ScreenTarget>())
-            : TaskbarPlacement.OrderTargets(screens, preferred.HMonitor);
-
-        var hiddenBefore = lastHidden;
-        var found = await TaskbarPlacement.FindTaskbarButtonAsync(candidates, app);
-        if (IsDisposed || Disposing || IsOpen || lastHidden != hiddenBefore) return;
-
-        if (found is { } match)
+        var anchor = launchPoint;
+        if (Screen.FromPoint(launchPoint).WorkingArea.Contains(launchPoint) && taskbarButton != null)
         {
-            lastAnchor = match.Anchor;
-            ShowAt(match.Target.Layout, match.Anchor);
+            try { anchor = await taskbarButton.WaitAsync(TimeSpan.FromMilliseconds(250)) ?? launchPoint; }
+            catch (TimeoutException) { }
         }
-        else if (launchOnTaskbar)
-        {
-            lastAnchor = launchPoint;
-            ShowAt(launchScreen.Layout, launchPoint);
-        }
-        else
-        {
-            ShowAt(preferred.Layout, null);
-        }
+        if (!IsOpen) ShowPopup(anchor);
     }
 
     public void ShowPopupFromLauncher()
     {
         var cursor = Cursor.Position;
-        var screens = TaskbarPlacement.GetScreens(DeviceDpi);
-        var onTaskbar = TaskbarPlacement.IsPointOnTaskbar(TaskbarPlacement.GetScreenForPoint(screens, cursor).Layout, cursor);
-        ShowPopup(screenPreference.LauncherAnchor(cursor, onTaskbar), screens);
+        var onTaskbar = !Screen.FromPoint(cursor).WorkingArea.Contains(cursor);
+        ShowPopup(screenPreference.LauncherAnchor(cursor, onTaskbar));
     }
 
-    // anchor: where the user clicked (taskbar button, tray icon, or a second-instance launch).
-    // If it's on a taskbar, anchor right next to it; otherwise stay on the last-used monitor and reuse
-    // lastAnchor or locate our taskbar button.
-    public void ShowPopup(Point? anchor = null) => ShowPopup(anchor, TaskbarPlacement.GetScreens(DeviceDpi));
-
-    void ShowPopup(Point? anchor, IReadOnlyList<ScreenTarget> screens)
+    // anchor: where the user clicked (taskbar button, tray icon, or the pinned icon that launched us).
+    // If it's on the taskbar, the popup opens right next to it; otherwise it goes in the corner.
+    public void ShowPopup(Point? anchor = null)
     {
-        if (anchor is { } a)
+        if (Docked)
         {
-            var clickScreen = TaskbarPlacement.GetScreenForPoint(screens, a);
-            if (TaskbarPlacement.IsPointOnTaskbar(clickScreen.Layout, a))
-            {
-                lastAnchor = a;
-                ShowAt(clickScreen.Layout, a);
-                return;
-            }
-        }
-
-        var targetScreen = TaskbarPlacement.GetScreenForPoint(screens, screenPreference.Select(null, anchor ?? Cursor.Position));
-
-        if (lastAnchor is { } saved)
-        {
-            var savedScreen = TaskbarPlacement.GetScreenForPoint(screens, saved);
-            if (savedScreen.HMonitor == targetScreen.HMonitor && TaskbarPlacement.IsPointOnTaskbar(savedScreen.Layout, saved))
-            {
-                ShowAt(savedScreen.Layout, saved);
-                return;
-            }
-            lastAnchor = null;
-        }
-
-        var candidates = screenPreference.HasPreference
-            ? (targetScreen.TaskbarHwnd != IntPtr.Zero ? new List<ScreenTarget> { targetScreen } : new List<ScreenTarget>())
-            : TaskbarPlacement.OrderTargets(screens, targetScreen.HMonitor);
-        if (TaskbarPlacement.FindTaskbarButtonSync(candidates, app) is { } match)
-        {
-            lastAnchor = match.Anchor;
-            ShowAt(match.Target.Layout, match.Anchor);
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            SetCollapsed(false);
+            Activate();
+            view.Focus();
+            Post(new { type = "shown" });
             return;
         }
-
-        ShowAt(targetScreen.Layout, null);
-    }
-
-    void ShowAt(MonitorLayout monitor, Point? anchor)
-    {
-        screenPreference.Remember(monitor.Bounds.Location);
-        var bounds = TaskbarPlacement.CalculateBounds(monitor, anchor);
+        // No taskbar click to go by (hotkey, tray menu, first open after --background): use the button lookup.
+        if (anchor == null && lastAnchor == null && taskbarButton is { IsCompletedSuccessfully: true, Result: { } button })
+            lastAnchor = button;
+        var screen = Screen.FromPoint(screenPreference.Select(anchor, Cursor.Position));
+        screenPreference.Remember(screen.Bounds.Location);
+        var wa = screen.WorkingArea;
 
         // Cloak while restoring so the window doesn't flash at its old spot or play the restore animation.
         Cloak(true);
         restoring = true;
         if (!Visible) Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        // Land on the target monitor first so DeviceDpi is that monitor's when sizing (as the sidebar does).
+        Location = wa.Location;
+
+        var scale = DeviceDpi / 96.0;
+        var margin = (int)(12 * scale);
+        var w = (int)(420 * scale);
+        var h = Math.Min((int)(720 * scale), wa.Height - margin * 2);
+        var x = wa.Left > screen.Bounds.Left ? wa.Left + margin : wa.Right - w - margin;
+        var y = wa.Top > screen.Bounds.Top ? wa.Top + margin : wa.Bottom - h - margin;
+        if (anchor is { } a && screen.Bounds.Contains(a) && !wa.Contains(a)) lastAnchor = a;
+        else if (anchor != null) lastAnchor = null;
+        if (lastAnchor is { } p && screen.Bounds.Contains(p))
+        {
+            var horizontalTaskbar = wa.Width == screen.Bounds.Width;
+            if (horizontalTaskbar) x = Math.Clamp(p.X - w / 2, wa.Left + margin, wa.Right - w - margin);
+            else y = Math.Clamp(p.Y - h / 2, wa.Top + margin, wa.Bottom - h - margin);
+        }
+        var bounds = new Rectangle(x, y, w, h);
+        if (keepOpen && keptBounds is { } kept && Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(kept))) bounds = kept;
+
         Bounds = bounds;
-        // Crossing to a monitor with different DPI triggers WM_DPICHANGED and rescales Bounds; reapply once settled.
-        if (Bounds != bounds) Bounds = bounds;
+        if (Bounds != bounds) Bounds = bounds; // a kept spot on a monitor with another DPI gets rescaled once by WM_DPICHANGED
         restoring = false;
         Cloak(false);
         Activate();
@@ -201,6 +197,7 @@ public sealed class PopupForm : Form
 
     public void HidePopup()
     {
+        if (Docked) { if (autoHide) SetCollapsed(true); return; }
         if (!IsOpen) return;
         WindowState = FormWindowState.Minimized;
         lastHidden = DateTime.UtcNow;
@@ -218,7 +215,7 @@ public sealed class PopupForm : Form
     {
         base.OnResize(e);
         // Restored by something other than WM_SYSCOMMAND (e.g. Alt+Tab): put it in the right place.
-        if (!restoring && lastState == FormWindowState.Minimized && WindowState == FormWindowState.Normal)
+        if (!restoring && !Docked && lastState == FormWindowState.Minimized && WindowState == FormWindowState.Normal)
             BeginInvoke(() => ShowPopup());
         lastState = WindowState;
     }
@@ -248,6 +245,9 @@ public sealed class PopupForm : Form
                 break;
             case "mail": OpenUrl(MailtoUrl(Str(m, "to"), Str(m, "subject"))); break;
             case "hide": HidePopup(); break;
+            case "dock": SetDock(Str(m, "side"), m.TryGetProperty("autoHide", out var a) && a.GetBoolean()); break;
+            case "keepOpen": SetKeepOpen(m.TryGetProperty("on", out var on) && on.ValueKind == JsonValueKind.True); break;
+            case "drag": BeginDrag(); break;
             default:
                 if (AppMessage != null) await AppMessage(type, m.Clone());
                 break;
@@ -282,6 +282,7 @@ public sealed class PopupForm : Form
 
     protected override void WndProc(ref Message m)
     {
+        if (DockWndProc(ref m)) return;
         if (m.Msg == 0x0312 && m.WParam == HotkeyId) { if (IsOpen) HidePopup(); else ShowPopup(); return; } // WM_HOTKEY
         if (m.Msg == WM_SYSCOMMAND)
         {
@@ -307,13 +308,14 @@ public sealed class PopupForm : Form
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+    [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
 }
 
 internal sealed class PopupScreenPreference
 {
     Point? lastScreenPoint;
 
-    internal bool HasPreference => lastScreenPoint.HasValue;
     internal Point? LauncherAnchor(Point cursor, bool onTaskbar = false) =>
         onTaskbar || lastScreenPoint is null ? cursor : null;
     internal Point Select(Point? anchor, Point cursor) => anchor ?? lastScreenPoint ?? cursor;

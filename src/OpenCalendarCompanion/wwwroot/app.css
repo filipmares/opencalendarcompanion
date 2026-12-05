@@ -48,6 +48,7 @@ svg { fill: currentColor; }
 .icon-btn { width: 32px; height: 32px; border-radius: 6px; display: grid; place-items: center; }
 .icon-btn:hover { background: var(--surface-hover); }
 .icon-btn svg { width: 20px; height: 20px; }
+.icon-btn[aria-pressed="true"] { color: var(--brand); }
 
 .search { position: relative; margin: 6px 16px 10px; }
 .search svg { position: absolute; left: 14px; top: 9px; width: 18px; height: 18px; color: var(--text-2); }
@@ -167,18 +168,33 @@ main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction
 .ag-item.cancelled .t, .ag-item.declined .t { text-decoration: line-through; }
 .empty { padding: 48px 24px; text-align: center; color: var(--text-2); }
 
-.up-next {
-  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 10;
+.up-next, .status {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
   display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px);
-  padding: 8px 14px; border-radius: 20px; background: var(--surface); box-shadow: 0 4px 16px rgba(0,0,0,.4);
+  padding: 8px 14px; border-radius: 20px; background: var(--surface);
   border: 1px solid var(--border); white-space: nowrap;
 }
+.up-next { z-index: 10; box-shadow: 0 4px 16px rgba(0,0,0,.4); }
 .up-next .label { color: var(--brand); font-weight: 600; }
 .up-next .subject { overflow: hidden; text-overflow: ellipsis; }
 .up-next .when { color: var(--text-2); }
 
-.status { position: absolute; inset: 40% 24px auto; text-align: center; color: var(--text-2); z-index: 8; }
-.status a { color: var(--brand); cursor: pointer; }
+.status { z-index: 12; box-shadow: var(--tt-shadow); color: var(--text); font-size: 13px; }
+.up-next:not([hidden]) + .status { bottom: 60px; }
+.status.is-error {
+  border-color: var(--now);
+  background: color-mix(in srgb, var(--now) 10%, var(--surface));
+}
+.status-spinner {
+  width: 14px; height: 14px; flex: none; border-radius: 50%;
+  border: 2px solid var(--line); border-top-color: var(--brand);
+  animation: status-spin 0.85s linear infinite;
+}
+.status-text { overflow: hidden; text-overflow: ellipsis; }
+.status-action { flex: none; color: var(--brand); font-weight: 600; padding: 0; border-radius: 4px; }
+.status-action:hover { text-decoration: underline; }
+@keyframes status-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .status-spinner { animation: none; } }
 .toast {
   position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 30;
   padding: 8px 14px; border-radius: 6px; background: #f0f0f0; color: #242424; box-shadow: 0 4px 16px rgba(0,0,0,.4);

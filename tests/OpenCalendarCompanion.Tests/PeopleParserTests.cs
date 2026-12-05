@@ -66,6 +66,43 @@ public class PeopleParserTests
     }
 
     [Fact]
+    public void CurrentMeetingPicksLatestStartedLiveMeetingAndSkipsIneligible()
+    {
+        static string A(string email) => "{\"EmailAddress\":{\"Name\":\"" + email + "\",\"Address\":\"" + email + "\"}}";
+        static string T(string t) => "{\"DateTime\":\"" + t + "\",\"TimeZone\":\"UTC\"}";
+        const string room = "{\"EmailAddress\":{\"Name\":\"Room\"}}";
+        var json = JsonNode.Parse($$"""
+            {"value":[
+              {"Subject":"Earlier","Start":{{T("2026-01-01T09:00:00")}},"End":{{T("2026-01-01T11:00:00")}},"Attendees":[{{A("x@example.com")}}]},
+              {"Subject":"Now","Start":{{T("2026-01-01T09:30:00")}},"End":{{T("2026-01-01T10:30:00")}},
+               "Organizer":{{A("amy@example.com")}},"Attendees":[{{A("me@example.com")}},{{A("BOB@example.com")}},{{A("bob@example.com")}},{{A("amy@example.com")}},{{room}}]},
+              {"Subject":"Declined","ResponseStatus":{"Response":"Declined"},"Start":{{T("2026-01-01T09:50:00")}},"End":{{T("2026-01-01T10:30:00")}},"Attendees":[{{A("x@example.com")}}]},
+              {"Subject":"Cancelled","IsCancelled":true,"Start":{{T("2026-01-01T09:50:00")}},"End":{{T("2026-01-01T10:30:00")}},"Attendees":[{{A("x@example.com")}}]},
+              {"Subject":"AllDay","IsAllDay":true,"Start":{{T("2026-01-01T00:00:00")}},"End":{{T("2026-01-02T00:00:00")}},"Attendees":[{{A("x@example.com")}}]},
+              {"Subject":"Later","Start":{{T("2026-01-01T10:05:00")}},"End":{{T("2026-01-01T11:00:00")}},"Attendees":[{{A("x@example.com")}}]},
+              {"Subject":"Solo","Start":{{T("2026-01-01T09:55:00")}},"End":{{T("2026-01-01T10:30:00")}},"Attendees":[{{A("ME@example.com")}}]}
+            ]}
+            """)!;
+
+        var meeting = PeopleSource.ParseCurrentMeeting(json, "me@example.com", new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc));
+
+        Assert.NotNull(meeting);
+        Assert.Equal("Now", meeting.Subject);
+        Assert.Equal(["amy@example.com", "BOB@example.com"], meeting.People.Select(p => p.Email));
+    }
+
+    [Fact]
+    public void CurrentMeetingIsNullWhenNothingIsHappening()
+    {
+        var json = JsonNode.Parse("""
+            {"value":[{"Subject":"Done","Start":{"DateTime":"2026-01-01T08:00:00","TimeZone":"UTC"},"End":{"DateTime":"2026-01-01T10:00:00","TimeZone":"UTC"},
+              "Attendees":[{"EmailAddress":{"Address":"x@example.com"}}]}]}
+            """)!;
+
+        Assert.Null(PeopleSource.ParseCurrentMeeting(json, "me@example.com", new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc)));
+    }
+
+    [Fact]
     public void MapUserFallsBackToUpnAndCollectsPhones()
     {
         var u = JsonNode.Parse("""

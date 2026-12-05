@@ -102,13 +102,19 @@ sealed partial class OutlookRestSource(ITokenProvider tokens, HttpClient? client
     static string Trim(string? dt) => dt is { Length: >= 19 } ? dt[..19] : dt ?? "";
 
     // "https://outlook.office.com/owa/?itemid=X&exvsurl=1&path=/calendar/item" 404s in today's Outlook on the web.
+    // The /calendar/applink/item/ form opens the event directly in new Outlook for Windows (via "Apps for websites")
+    // without spawning an extra app window, and still opens in the browser otherwise.
     internal static string? CalendarItemUrl(string? webLink)
     {
         if (!Uri.TryCreate(webLink, UriKind.Absolute, out var uri)) return webLink;
         var itemId = System.Web.HttpUtility.ParseQueryString(uri.Query)["itemid"];
         return string.IsNullOrEmpty(itemId) ? webLink
-            : $"{uri.Scheme}://{uri.Host}/calendar/item/{Uri.EscapeDataString(itemId)}";
+            : $"{uri.Scheme}://{uri.Host}/calendar/applink/item/{Uri.EscapeDataString(itemId)}";
     }
+
+    // Teams opens an event from its Outlook id, written with URL-safe characters (from #7).
+    internal static string? TeamsLink(string? id) => string.IsNullOrWhiteSpace(id) ? null :
+        "msteams://teams.microsoft.com/l/meeting/details?eventId=" + id.Replace('/', '-').Replace('+', '_');
 
     internal static string? FindJoinUrl(string? text)
     {

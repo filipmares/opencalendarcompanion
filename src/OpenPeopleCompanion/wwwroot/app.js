@@ -193,7 +193,50 @@ function refresh() {
 
 function onShown() {
   if (Date.now() - state.lastShown > 10 * 60000) { delete cache.top; delete cache.recent; render(); }
+  else if (meetingSlot) fillMeetingSlot(meetingSlot);
   state.lastShown = Date.now();
+}
+
+// ---------- current meeting (top of the Top tab) ----------
+let meetingSlot = null, meetingTimer;
+function currentMeeting() {
+  if (!cache.meeting || Date.now() - cache.meeting.at > 60000) {
+    cache.meeting = { at: Date.now(), promise: request("meeting").then((m) => m || null,
+      (err) => { console.warn("Current meeting lookup failed:", err); return null; }) };
+  }
+  return cache.meeting.promise;
+}
+function fillMeetingSlot(slot) {
+  meetingSlot = slot;
+  clearTimeout(meetingTimer);
+  currentMeeting().then((m) => {
+    if (meetingSlot !== slot) return;
+    slot.replaceChildren(...(m ? [meetingCard(m)] : []));
+    // Hide the card, or show the next meeting, as soon as this one ends.
+    if (m) meetingTimer = setTimeout(() => { delete cache.meeting; fillMeetingSlot(slot); },
+      Math.max(5000, Date.parse(m.end) - Date.now() + 1000));
+  });
+}
+function meetingCard(m) {
+  const shown = m.people.slice(0, 3), others = m.people.length - 2;
+  const names = m.people.slice(0, 2).map((p) => p.name).join(", ") + (others > 0 ? `, plus ${others} other${others === 1 ? "" : "s"}` : "");
+  return h("button", { class: "meeting-card", onclick: () => openMeeting(m), title: m.subject },
+    h("div", { class: "meeting-faces" }, shown.map((p) => avatar(p)),
+      m.people.length > 3 && h("div", { class: "avatar more-faces", "aria-hidden": "true" }, `+${m.people.length - 3}`)),
+    h("div", { class: "info" },
+      h("div", { class: "name" }, "In your current meeting"),
+      h("div", { class: "sub" }, m.subject),
+      h("div", { class: "sub" }, names)));
+}
+function openMeeting(m) {
+  state.stack.push({ meeting: m });
+  saveNavigation();
+  render();
+  $("scroller").scrollTop = 0;
+}
+function renderMeeting(m) {
+  const back = h("button", { class: "back", onclick: goBack }, icon("back"), state.stack.length > 1 ? "Back" : "All people");
+  return show(async () => [back, h("div", { class: "meeting-title" }, `${m.subject} (${m.people.length})`), list(m.people, "", true)]);
 }
 
 // ---------- favorites (kept in this app's WebView storage) ----------
@@ -299,9 +342,14 @@ function friendly(err) {
 }
 
 function render() {
+  meetingSlot = null;
+  clearTimeout(meetingTimer);
   $("scroller").classList.toggle("profile-view", state.stack.length > 0);
   for (const b of $("tabs").children) b.setAttribute("aria-selected", String(!state.stack.length && !state.query && b.dataset.tab === state.tab));
-  if (state.stack.length) return renderPerson(state.stack[state.stack.length - 1]);
+  if (state.stack.length) {
+    const top = state.stack[state.stack.length - 1];
+    return top.meeting ? renderMeeting(top.meeting) : renderPerson(top);
+  }
   if (state.query) {
     const q = state.query;
     return show(async () => list(await cached("search:" + q.toLowerCase(), () => request("search", { q, size: 25 })), "No people found.", true));
@@ -317,9 +365,11 @@ function render() {
       return orgSection(view, view.hasMoreManagers ? () => show(async () => orgSection(await org({ id: "me" }, true))) : null);
     });
     default: return show(async () => {
+      const slot = h("div", { class: "meeting-slot" });
+      fillMeetingSlot(slot);
       const people = await cached("top", () => request("search", { q: "", size: 30 }));
       people.slice(0, 2).forEach(prefetchOrg);
-      return list(people, "No people yet.");
+      return [slot, list(people, "No people yet.")];
     });
   }
 }
@@ -415,7 +465,7 @@ function personMenu(e, p) {
 
 function openPerson(p) {
   const top = state.stack[state.stack.length - 1];
-  if (top && keyOf(top) === keyOf(p)) return;
+  if (top && !top.meeting && keyOf(top) === keyOf(p)) return;
   state.stack.push(p);
   saveNavigation();
   render();
@@ -495,6 +545,8 @@ function demoReply(type, m) {
   const kids = (id) => people.filter((p) => p.manager === id);
   if (type === "search") return people.filter((p) => p.id !== "you" && p.name.toLowerCase().includes((m.q || "").toLowerCase()));
   if (type === "recent") return [byId.morgan, byId.taylor, byId.sam];
+  if (type === "meeting") return { subject: "Weekly design review", start: new Date(Date.now() - 10 * 60000).toISOString(),
+    end: new Date(Date.now() + 20 * 60000).toISOString(), people: [byId.morgan, byId.riley, byId.taylor, byId.sam, byId.jamie, byId.casey] };
   if (type === "photo") return "";
   if (type === "org") {
     const person = m.key === "me" ? byId.you : byId[m.key] || people.find((p) => p.email === m.key);

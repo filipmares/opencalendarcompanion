@@ -1,6 +1,8 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using Companion;
+using Microsoft.Win32;
 
 namespace OpenCalendarCompanion;
 
@@ -30,29 +32,58 @@ static class Program
                             popup.Post(new { type = "error", id, message = ex.Message });
                         }
                         break;
-                    case "openEvent":
-                        var webLink = PopupForm.Str(m, "webLink");
-                        try
-                        {
-                            OutlookClassic.Open(PopupForm.Str(m, "subject"), PopupForm.Str(m, "start"),
-                                PopupForm.Str(m, "end"), m.GetProperty("isAllDay").GetBoolean());
-                        }
-                        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException or FormatException)
-                        {
-                            if (!string.IsNullOrEmpty(webLink)) PopupForm.OpenUrl(webLink);
-                            else MessageBox.Show(ex.Message, app.Name, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        }
-                        break;
-                    case "newEvent":
-                        if (m.TryGetProperty("classic", out var classic) && classic.GetBoolean())
-                        {
-                            try { OutlookClassic.NewEvent(); break; }
-                            catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
-                        }
-                        PopupForm.OpenUrl("https://outlook.office.com/calendar/deeplink/compose");
-                        break;
+                    case "openEvent": OpenEvent(app, m); break;
+                    case "newEvent": NewEvent(PopupForm.Str(m, "opener")); break;
+                    case "getTeamsAvailable": popup.Post(new { type = "teamsAvailable", available = TeamsAvailable() }); break;
                 }
             };
         });
+    }
+
+    const string NewEventUrl = "https://outlook.office.com/calendar/deeplink/compose";
+
+    static void OpenEvent(AppInfo app, JsonElement m)
+    {
+        var webLink = PopupForm.Str(m, "webLink");
+        switch (PopupForm.Str(m, "opener"))
+        {
+            case "classic":
+                try
+                {
+                    OutlookClassic.Open(PopupForm.Str(m, "subject"), PopupForm.Str(m, "start"),
+                        PopupForm.Str(m, "end"), m.GetProperty("isAllDay").GetBoolean());
+                    return;
+                }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException or FormatException)
+                {
+                    if (string.IsNullOrEmpty(webLink)) { MessageBox.Show(ex.Message, app.Name, MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
+                }
+                break;
+            case "teams" when OutlookRestSource.TeamsLink(PopupForm.Str(m, "id")) is { } teams && TeamsAvailable():
+                PopupForm.OpenUrl(teams);
+                return;
+        }
+        if (!string.IsNullOrEmpty(webLink)) PopupForm.OpenUrl(webLink);
+    }
+
+    static void NewEvent(string opener)
+    {
+        if (opener == "classic")
+        {
+            try { OutlookClassic.NewEvent(); return; }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        }
+        else if (opener == "teams" && TeamsAvailable())
+        {
+            PopupForm.OpenUrl("msteams://teams.microsoft.com/l/meeting/new");
+            return;
+        }
+        PopupForm.OpenUrl(NewEventUrl);
+    }
+
+    static bool TeamsAvailable()
+    {
+        using var key = Registry.ClassesRoot.OpenSubKey("msteams");
+        return key != null;
     }
 }

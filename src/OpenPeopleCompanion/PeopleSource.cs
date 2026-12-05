@@ -14,6 +14,7 @@ public sealed record Person(
 
 // Someone's place in the org: their managers (top of the org first), peers and direct reports.
 public sealed record OrgView(Person Person, IReadOnlyList<Person> Managers, IReadOnlyList<Person> Peers, IReadOnlyList<Person> Reports, bool HasMoreManagers = false);
+public sealed record Meeting(string Subject, string Start, string End, IReadOnlyList<Person> People);
 public sealed record OrgProgress(string Stage, Person? Person = null, IReadOnlyList<Person>? People = null);
 
 // Reads people the same way Outlook on the web's People page does: Outlook's people search
@@ -29,7 +30,9 @@ sealed class PeopleSource(ITokenProvider tokens, HttpClient? client = null)
     readonly ConcurrentDictionary<string, Task<Person?>> managers = new(StringComparer.OrdinalIgnoreCase);
     readonly SemaphoreSlim photoGate = new(4);
 
-    public void Reset() { photos.Clear(); managers.Clear(); }
+    Task<string?>? myEmail;
+
+    public void Reset() { photos.Clear(); managers.Clear(); myEmail = null; }
 
     // An empty query returns the people you work with most, ranked by Outlook.
     public async Task<IReadOnlyList<Person>> SearchAsync(string query, int size, CancellationToken ct = default)
@@ -125,6 +128,49 @@ sealed class PeopleSource(ITokenProvider tokens, HttpClient? client = null)
         return counts.OrderByDescending(kv => kv.Value.Count).Take(30)
             .Select(kv => new Person(null, kv.Value.Name, kv.Key, null, null, null, null, null, [])).ToList();
     }
+
+    // The meeting you're in right now, with everyone else invited; null when there isn't one.
+    public async Task<Meeting?> CurrentMeetingAsync(CancellationToken ct = default)
+    {
+        var now = DateTime.UtcNow;
+        var url = $"{tokens.Host}/api/v2.0/me/calendarview?startDateTime={now:yyyy-MM-ddTHH:mm:ss}Z&endDateTime={now.AddMinutes(1):yyyy-MM-ddTHH:mm:ss}Z&$top=50" +
+            "&$select=Subject,Start,End,IsAllDay,IsCancelled,ResponseStatus,Attendees,Organizer";
+        var events = SendJsonAsync(TokenResource.Outlook, HttpMethod.Get, url, null, ct);
+        var mine = myEmail ??= GetUserAsync("me", ct).ContinueWith(t => t.IsCompletedSuccessfully ? t.Result?.Email : null, TaskScheduler.Default);
+        return ParseCurrentMeeting(await events, await mine ?? "", now);
+    }
+
+    internal static Meeting? ParseCurrentMeeting(JsonNode json, string myEmail, DateTime nowUtc)
+    {
+        Meeting? best = null;
+        var bestStart = DateTime.MinValue;
+        foreach (var e in Arr(Get(json, "value")))
+        {
+            if (Bool(Get(e, "IsAllDay")) || Bool(Get(e, "IsCancelled"))) continue;
+            if (Str(Get(Get(e, "ResponseStatus"), "Response")) == "Declined") continue;
+            if (Utc(Get(e, "Start")) is not { } start || Utc(Get(e, "End")) is not { } end || start > nowUtc || end <= nowUtc) continue;
+            var people = new List<Person>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { myEmail };
+            foreach (var p in Arr(Get(e, "Attendees")).Select(a => Get(a, "EmailAddress")).Prepend(Get(Get(e, "Organizer"), "EmailAddress")))
+            {
+                var email = Str(Get(p, "Address"));
+                if (email == null || !email.Contains('@') || !seen.Add(email)) continue;
+                people.Add(new Person(null, Str(Get(p, "Name")) ?? email, email, null, null, null, null, null, []));
+            }
+            // When meetings overlap, the one that started most recently is the one you just joined.
+            if (people.Count == 0 || start < bestStart) continue;
+            best = new Meeting(Str(Get(e, "Subject")) ?? "Untitled meeting", start.ToString("o"), end.ToString("o"), people);
+            bestStart = start;
+        }
+        return best;
+    }
+
+    static DateTime? Utc(JsonNode? time) =>
+        Str(Get(time, "DateTime")) is { } s && (Str(Get(time, "TimeZone")) ?? "UTC") == "UTC" &&
+        DateTime.TryParse(s, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var d) ? d : null;
+
+    static bool Bool(JsonNode? n) => n is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 
     // key is a directory object id, a UPN or an email address; "me" for yourself.
     public async Task<OrgView> OrgAsync(string key, int maxManagerLevels = InitialManagerLevels,
