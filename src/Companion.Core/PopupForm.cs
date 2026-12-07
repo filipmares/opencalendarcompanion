@@ -12,12 +12,12 @@ namespace Companion;
 // button restores it right above the button; clicking it again or clicking away minimizes it.
 public sealed partial class PopupForm : Form
 {
-    const int HotkeyId = 1;
     const int WM_SYSCOMMAND = 0x0112, SC_MINIMIZE = 0xF020, SC_RESTORE = 0xF120;
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     readonly WebView2 view = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(0x1F, 0x1F, 0x1F) };
     readonly AppInfo app;
+    readonly ShortcutRegistration shortcuts;
     readonly PopupScreenPreference screenPreference = new();
     DateTime lastHidden;
     bool restoring;
@@ -30,6 +30,9 @@ public sealed partial class PopupForm : Form
     public PopupForm(AppInfo app)
     {
         this.app = app;
+        shortcuts = new ShortcutRegistration(
+            (id, shortcut) => RegisterHotKey(Handle, id, shortcut.Modifiers | 0x4000, (uint)shortcut.Key),
+            id => UnregisterHotKey(Handle, id));
         Text = app.Name;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = true;
@@ -99,7 +102,7 @@ public sealed partial class PopupForm : Form
 
         var corner = 2; // DWMWCP_ROUND
         DwmSetWindowAttribute(Handle, 33, ref corner, sizeof(int));
-        RegisterHotKey(Handle, HotkeyId, 0x0001 | 0x0002 | 0x4000, (uint)app.Hotkey); // Ctrl+Alt+key, no repeat
+        LoadShortcut();
         LoadDock();
     }
 
@@ -298,7 +301,8 @@ public sealed partial class PopupForm : Form
     protected override void WndProc(ref Message m)
     {
         if (DockWndProc(ref m)) return;
-        if (m.Msg == 0x0312 && m.WParam == HotkeyId) { if (IsOpen) HidePopup(); else ShowPopup(); return; } // WM_HOTKEY
+        if (m.Msg == 0x0312 && shortcuts.Id != 0 && m.WParam == shortcuts.Id) { if (IsOpen) HidePopup(); else ShowPopup(); return; } // WM_HOTKEY
+        if (m.Msg == 0x0218 && m.WParam == 0x0012) Post(new { type = "resumed" }); // PBT_APMRESUMEAUTOMATIC
         if (m.Msg == WM_SYSCOMMAND)
         {
             var cmd = (int)m.WParam & 0xFFF0;
@@ -316,7 +320,7 @@ public sealed partial class PopupForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
-        UnregisterHotKey(Handle, HotkeyId);
+        shortcuts.Dispose();
         base.OnFormClosed(e);
     }
 

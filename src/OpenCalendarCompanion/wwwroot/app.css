@@ -145,6 +145,7 @@ main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction
   background: rgba(0, 0, 0, .25); border: 1px solid rgba(255, 255, 255, .12);
 }
 .join:hover { background: rgba(0, 0, 0, .4); }
+.join:disabled, .up-next:disabled { opacity: .55; cursor: default; }
 .join svg { width: 18px; height: 18px; fill: var(--brand); }
 @media (prefers-color-scheme: light) { .join { background: rgba(255, 255, 255, .7); border-color: rgba(0, 0, 0, .1); } }
 .has-join .first { padding-right: 76px; }
@@ -191,6 +192,7 @@ main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction
   animation: status-spin 0.85s linear infinite;
 }
 .status-text { overflow: hidden; text-overflow: ellipsis; }
+.status .status-text { white-space: normal; }
 .status-action { flex: none; color: var(--brand); font-weight: 600; padding: 0; border-radius: 4px; }
 .status-action:hover { text-decoration: underline; }
 @keyframes status-spin { to { transform: rotate(360deg); } }

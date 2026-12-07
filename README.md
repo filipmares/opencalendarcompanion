@@ -32,12 +32,13 @@ Each app checks GitHub for a new version a few seconds after it starts, and asks
 
 ## Features
 
-- **Pin it to the taskbar.** Clicking its taskbar button opens the calendar right above that button; click again (or click away) to tuck it away. The tray icon and **Ctrl+Alt+C** work too, reopening on the last monitor used.
+- **Pin it to the taskbar.** Clicking its taskbar button opens the calendar right above that button; click again (or click away) to tuck it away. The tray icon and **Win+Alt+C** work too, reopening on the last monitor used.
 - **Day view**: a color-coded timeline that uses your Outlook category colors. It shows a now line, overlapping meetings side by side, and tentative meetings hatched.
 - **Agenda view**: an upcoming list grouped by day.
 - **Show or hide all-day events** from the **...** menu. They're shown by default; hiding them also removes them from search and the week strip's busy-day dots.
 - **Week strip** with dots on busy days, a month picker, and Today, plus keyboard navigation (arrow keys, `t` for today, `Esc`). The **...** menu can start weeks on Monday and show ISO week numbers; the default is Sunday without numbers, and switching back to Sunday turns the numbers off.
 - **Join** buttons for Teams, Zoom, Webex, Google Meet, and other online-meeting links.
+- **Freshness before Join.** Calendar refreshes after wake and every five minutes. Saved events remain visible during a refresh or network failure, but Join and Copy meeting link stay disabled until verified. A failed refresh shows an explicit warning and **Try again**.
 - **Search** across subject, location, organizer, and body preview.
 - **Hover over an event** to see its full subject, time, location, and organizer.
 - **Right-click an event** to join it, copy the meeting link, open it in Outlook or Teams, or email the organizer.
@@ -59,7 +60,7 @@ Read-only by design. Creating or editing events opens Outlook on the web by defa
 - **My org** and every person's card: who they report to, all the way up, their direct reports, and who they work with. Click anyone to keep exploring.
 - Org charts fill in as they load. Three manager levels load first; **Show full org chain** loads the rest. Back and Alt+Left return to the previous person.
 - **Chat**, **Call**, **Email**, and **Meet** buttons open Teams, your mail app, or Outlook on the web. There's no built-in chat; these are deep links.
-- **Right-click a person** for the same actions, plus Copy email, Copy username, and Add to favorites. The username is the part of the directory sign-in name (user principal name) before the @, which can differ from the email address. The person's contact card also has a Username field with a copy button. If the directory has not supplied a username, the card shows **Not available** and the menu omits Copy username. **Ctrl+Alt+P** opens it from anywhere.
+- **Right-click a person** for the same actions, plus Copy email, Copy username, and Add to favorites. The username is the part of the directory sign-in name (user principal name) before the @, which can differ from the email address. The person's contact card also has a Username field with a copy button. If the directory has not supplied a username, the card shows **Not available** and the menu omits Copy username. **Win+Alt+P** opens it from anywhere.
 - **Keep open** in the **...** menu keeps People visible when you switch apps and is remembered between runs. When undocked, dragging its title bar also turns this on; turn it off in the menu to return to the taskbar popup.
 
 The org chart comes from Microsoft Graph using an access token obtained through Outlook on the web. There is no separate app registration or consent prompt, but access still depends on your organization's policies and the permissions available in that session.
@@ -75,7 +76,9 @@ The org chart comes from Microsoft Graph using an access token obtained through 
 - **Desktop**, **Web**, and **Copy link** work directly from each result.
 - **Settings** saves the default opening preference. The tray menu also opens Settings and includes **Start with Windows**.
 - **Reset search** in the title bar clears the term and all filters. Select **Diagnostics** in the footer for search statistics.
-- **Ctrl+Alt+F** opens the Files app.
+- **Win+Alt+F** opens the Files app.
+
+Each app's tray menu has **Keyboard shortcut...** to change or disable its global shortcut. The defaults include Win to avoid interfering with AltGr typing (for example Polish AltGr+C and AltGr+Shift+C). Upgrading from a version with fixed Ctrl+Alt shortcuts uses the new defaults; explicitly saved choices are preserved. If a shortcut is already taken, the app reports the conflict instead of silently replacing a working shortcut.
 
 This is search, not a Recent or Shared-by activity feed. It does not use the retired file activity APIs.
 Priority uses indexed creator/editor metadata and the same people suggestions as People Companion, not chat or meeting contents.

@@ -35,7 +35,7 @@ class Element {
   querySelector(tag) { return this.children.find((c) => c.tagName === tag.toUpperCase()); }
   focus() {}
   click() {
-    const event = { target: this, currentTarget: this };
+    const event = { target: this, currentTarget: this, stopPropagation() {} };
     this.onclick?.(event);
     this.listeners.click?.(event);
   }
@@ -45,7 +45,8 @@ function calendar(storage = new Map(), saveError = null) {
   const elements = new Map([...html.matchAll(/id="([^"]+)"/g)].map((m) => [m[1], new Element()]));
   elements.get("menu").hidden = true;
   const messages = [], errors = [], timers = new Map(), documentListeners = {}, windowListeners = {};
-  let onMessage, timerId = 0;
+  let onMessage, timerId = 0, currentTime = now;
+  const intervals = [];
   const context = createContext({
     document: {
       getElementById: (id) => elements.get(id),
@@ -67,15 +68,15 @@ function calendar(storage = new Map(), saveError = null) {
       },
     },
     Date: class extends Date {
-      constructor(...args) { super(...(args.length ? args : [now])); }
-      static now() { return now; }
+      constructor(...args) { super(...(args.length ? args : [currentTime])); }
+      static now() { return currentTime; }
     },
     DOMException, URLSearchParams,
     console: { error: (...args) => errors.push(args) },
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     getComputedStyle: () => ({ getPropertyValue: () => "64" }),
     addEventListener: (name, fn) => { windowListeners[name] = fn; },
-    setInterval() {},
+    setInterval: (fn) => intervals.push(fn),
     setTimeout: (fn, delay) => { timers.set(++timerId, { fn, delay }); return timerId; },
     clearTimeout: (id) => timers.delete(id),
     innerWidth: 430, innerHeight: 700,
@@ -90,6 +91,8 @@ function calendar(storage = new Map(), saveError = null) {
   };
   return {
     get, choose, messages, errors, storage, documentListeners, windowListeners,
+    advance: (milliseconds) => { currentTime += milliseconds; },
+    tick: () => intervals.forEach((fn) => fn()),
     receive: (data) => onMessage({ data }),
     read: (expression) => runInContext(expression, context),
     reply: async (events, request = messages.filter((m) => m.type === "load").at(-1)) => {
@@ -258,7 +261,7 @@ test("search honors toggles while loading and uses the complete cached results w
   assert.equal(app.messages.length, loads);
 });
 
-test("slow startup status pill shows only before first load and skips duplicate shown loads", async () => {
+test("startup avoids duplicate loads and later refreshes show verification rather than sign-in status", async () => {
   const app = calendar();
   assert.equal(app.messages.filter((m) => m.type === "load").length, 1);
 
@@ -273,12 +276,14 @@ test("slow startup status pill shows only before first load and skips duplicate 
   assert.equal(countClass(status, "status-spinner"), 1);
   assert.match(status.textContent, /Signing in to Microsoft 365…/);
 
-  // Empty calendar still marks initial load complete so slow refreshes do not re-show sign-in status.
+  // An empty calendar still marks initial load complete.
   await app.reply([]);
   assert.equal(status.hidden, true);
   app.choose("more", "Refresh");
   app.flushTimers(1500);
-  assert.equal(status.hidden, true);
+  assert.equal(status.hidden, false);
+  assert.match(status.textContent, /Refreshing calendar; Join is disabled/);
+  assert.doesNotMatch(status.textContent, /Signing in/);
 });
 
 test("load failure shows an error pill with a Try again button that clears stale error on retry", async () => {
@@ -348,4 +353,162 @@ test("menus close when the title bar is pressed, the window loses focus, or the 
   app.get("more").click();
   app.get("more").click();
   assert.equal(menu.hidden, true);
+});
+
+function findClass(element, name) {
+  if (element.className?.split(" ").includes(name)) return element;
+  for (const child of element.children || []) {
+    const found = typeof child === "object" && findClass(child, name);
+    if (found) return found;
+  }
+}
+
+for (const change of ["moved", "cancelled", "removed"]) {
+  test(`wake, failed refresh, and retry never offer the old Join link for a ${change} meeting`, async () => {
+    const app = calendar();
+    const old = { ...timed, joinUrl: "https://teams.microsoft.com/l/meetup-join/old" };
+    await app.reply([old]);
+    const oldButton = findClass(app.get("scroller"), "join");
+    const oldUpNext = app.get("upNext").onclick;
+    oldButton.click();
+    assert.equal(app.messages.at(-1).url, old.joinUrl);
+    app.read("eventMenu({ preventDefault() {}, clientX: 0, clientY: 0 }, state.events[0])");
+    const oldCopy = app.get("menu").children.find((c) => c.textContent === "Copy meeting link");
+    const joins = () => app.messages.filter((m) => m.type === "join").length;
+    const before = joins();
+
+    app.advance(70 * 60000);
+    app.emit({ type: "resumed" });
+    assert.match(app.get("status").textContent, /Refreshing calendar/);
+    assert.equal(findClass(app.get("scroller"), "join").attributes.disabled, true);
+    assert.equal(app.get("upNext").disabled, true);
+    oldButton.click();
+    oldUpNext();
+    oldCopy.click();
+    assert.equal(joins(), before);
+    assert.equal(app.messages.filter((m) => m.type === "copy").length, 0);
+
+    await app.fail("Network unavailable");
+    assert.match(app.get("scroller").textContent, /Team meeting/);
+    assert.match(app.get("status").textContent, /Couldn't refresh.*out of date; Join is disabled/);
+    assert.equal(findClass(app.get("scroller"), "join").attributes.disabled, true);
+    app.read("eventMenu({ preventDefault() {}, clientX: 0, clientY: 0 }, state.events[0])");
+    const menu = app.get("menu");
+    assert.equal(menu.children.find((c) => c.textContent === "Join").attributes.disabled, true);
+    assert.equal(menu.children.find((c) => c.textContent === "Copy meeting link").attributes.disabled, true);
+    oldButton.click();
+    assert.equal(joins(), before);
+
+    app.get("status").querySelector("button").click();
+    assert.match(app.get("status").textContent, /Refreshing calendar/);
+    const updated = change === "moved"
+      ? { ...old, start: "2026-12-04T10:30:00", end: "2026-12-04T11:30:00", joinUrl: "https://teams.microsoft.com/l/meetup-join/new" }
+      : { ...old, isCancelled: true };
+    await app.reply(change === "removed" ? [] : [updated]);
+    assert.equal(app.get("status").hidden, true);
+    oldButton.click();
+    oldUpNext();
+    assert.equal(joins(), before, "Detached handlers must not reuse links from a previous refresh");
+    const button = findClass(app.get("scroller"), "join");
+    if (change === "moved") {
+      assert.equal(button.attributes.disabled, undefined);
+      button.click();
+      assert.equal(app.messages.at(-1).url, updated.joinUrl);
+    } else if (change === "cancelled") {
+      assert.equal(button.attributes.disabled, true);
+      assert.equal(app.get("upNext").hidden, true);
+    } else {
+      assert.equal(button, undefined);
+      assert.equal(app.get("upNext").hidden, true);
+    }
+  });
+}
+
+test("a delayed timer catches wake even without a native resume notification", async () => {
+  const app = calendar();
+  await app.reply([{ ...timed, joinUrl: "https://teams.microsoft.com/l/meetup-join/old" }]);
+  const before = app.messages.filter((m) => m.type === "load").length;
+  app.advance(2 * 60000);
+  app.tick();
+  assert.equal(app.messages.filter((m) => m.type === "load").length, before + 1);
+  assert.equal(app.get("upNext").disabled, true);
+  assert.match(app.get("status").textContent, /Refreshing calendar/);
+});
+
+test("clicking a stale Join before the wake timer runs refreshes instead of joining", async () => {
+  const app = calendar();
+  await app.reply([{ ...timed, joinUrl: "https://teams.microsoft.com/l/meetup-join/old" }]);
+  const button = findClass(app.get("scroller"), "join");
+  app.advance(2 * 60000);
+  button.click();
+  assert.equal(app.messages.filter((m) => m.type === "join").length, 0);
+  assert.match(app.get("status").textContent, /Refreshing calendar/);
+});
+
+test("a hung refresh times out visibly and ignores its eventual late response", async () => {
+  const app = calendar();
+  await app.reply([{ ...timed, joinUrl: "https://teams.microsoft.com/l/meetup-join/old" }]);
+  app.emit({ type: "resumed" });
+  const hung = app.messages.filter((m) => m.type === "load").at(-1);
+  app.flushTimers(60000);
+  await Promise.resolve();
+  assert.match(app.get("status").textContent, /Couldn't refresh.*Join is disabled/);
+  assert.equal(app.read("state.loading"), null);
+  assert.equal(app.read("pending.size"), 0);
+  await app.reply([], hung);
+  assert.match(app.get("scroller").textContent, /Team meeting/);
+  assert.equal(app.get("status").hidden, false);
+});
+
+test("wake supersedes an in-flight pre-sleep refresh and ignores its late success", async () => {
+  const app = calendar();
+  await app.reply([timed]);
+  app.choose("more", "Refresh");
+  const beforeSleep = app.messages.filter((m) => m.type === "load").at(-1);
+  app.emit({ type: "resumed" });
+  await app.fail("Offline");
+  await app.reply([], beforeSleep);
+  assert.match(app.get("scroller").textContent, /Team meeting/);
+  assert.match(app.get("status").textContent, /Couldn't refresh/);
+});
+
+test("an invalidated search cannot replace newer search results after refresh", async () => {
+  const app = calendar();
+  await app.reply(events);
+  app.search("team");
+  const oldSearch = app.messages.filter((m) => m.type === "load").at(-1);
+  app.emit({ type: "resumed" });
+  const requests = app.messages.filter((m) => m.type === "load");
+  const refresh = requests.at(-2), search = requests.at(-1);
+  await app.reply([{ ...timed, subject: "Team rescheduled" }], search);
+  await app.reply([], oldSearch);
+  await app.reply(events, refresh);
+  assert.match(app.get("scroller").textContent, /Team rescheduled/);
+});
+
+test("regular timer ticks refresh at the five-minute freshness boundary, not earlier", async () => {
+  const app = calendar();
+  await app.reply([{ ...timed, joinUrl: "https://teams.microsoft.com/l/meetup-join/current" }]);
+  for (let minute = 1; minute < 5; minute++) {
+    app.advance(60000);
+    app.tick();
+    assert.equal(app.messages.filter((m) => m.type === "load").length, 1);
+    assert.equal(app.get("upNext").disabled, false);
+  }
+  app.advance(60000);
+  app.tick();
+  assert.equal(app.messages.filter((m) => m.type === "load").length, 2);
+  assert.equal(app.get("upNext").disabled, true);
+});
+
+test("search failure offers an explicit retry without a request loop", async () => {
+  const app = calendar();
+  await app.reply(events);
+  app.search("team");
+  const before = app.messages.length;
+  await app.fail("Offline");
+  assert.match(app.get("scroller").textContent, /Couldn't search your calendar.*Try again/);
+  assert.equal(app.messages.length, before);
+  findClass(app.get("scroller"), "status-action").click();
+  assert.ok(app.messages.length > before);
 });

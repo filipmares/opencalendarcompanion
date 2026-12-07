@@ -43,7 +43,9 @@ sealed class TrayContext : ApplicationContext
         var startup = new ToolStripMenuItem("Start with Windows") { Checked = IsStartupEnabled(), CheckOnClick = true };
         startup.CheckedChanged += (_, _) => SetStartup(startup.Checked);
         var menu = new ContextMenuStrip();
-        menu.Items.Add($"{app.OpenLabel}\tCtrl+Alt+{app.Hotkey}", null, (_, _) => popup?.ShowPopup());
+        var open = menu.Items.Add(app.OpenLabel, null, (_, _) => popup?.ShowPopup());
+        menu.Opening += (_, _) => open.Text = $"{app.OpenLabel}\t{popup?.ShortcutLabel ?? "Starting..."}";
+        menu.Items.Add("Keyboard shortcut...", null, (_, _) => popup?.ConfigureShortcut());
         menu.Items.Add("Refresh", null, (_, _) => popup?.RequestRefresh());
         menu.Items.Add(DockMenu());
         var settings = menu.Items.Add("Settings...", null, (_, _) => popup?.RequestSettings());
