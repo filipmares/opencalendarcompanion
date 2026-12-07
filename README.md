@@ -59,7 +59,7 @@ Read-only by design. Creating or editing events opens Outlook on the web by defa
 - **My org** and every person's card: who they report to, all the way up, their direct reports, and who they work with. Click anyone to keep exploring.
 - Org charts fill in as they load. Three manager levels load first; **Show full org chain** loads the rest. Back and Alt+Left return to the previous person.
 - **Chat**, **Call**, **Email**, and **Meet** buttons open Teams, your mail app, or Outlook on the web. There's no built-in chat; these are deep links.
-- **Right-click a person** for the same actions, plus Copy email and Add to favorites. **Ctrl+Alt+P** opens it from anywhere.
+- **Right-click a person** for the same actions, plus Copy email, Copy username, and Add to favorites. The username is the part of the directory sign-in name (user principal name) before the @, which can differ from the email address. The person's contact card also has a Username field with a copy button. If the directory has not supplied a username, the card shows **Not available** and the menu omits Copy username. **Ctrl+Alt+P** opens it from anywhere.
 - **Keep open** in the **...** menu keeps People visible when you switch apps and is remembered between runs. When undocked, dragging its title bar also turns this on; turn it off in the menu to return to the taskbar popup.
 
 The org chart comes from Microsoft Graph using an access token obtained through Outlook on the web. There is no separate app registration or consent prompt, but access still depends on your organization's policies and the permissions available in that session.
@@ -118,7 +118,7 @@ dotnet run --project src\OpenFilesCompanion
 ```
 
 Shared code (tray, taskbar popup, sign-in, updates) lives in `src\Companion.Core`. Run the regression tests with `dotnet test OpenCalendarCompanion.slnx`.
-Run the UI tests with `node --test tests\calendar-tooltip.test.cjs tests\calendar-week-numbers.test.cjs tests\calendar-ui.test.js tests\files-ui.test.js` using [Node.js 22 or later](https://nodejs.org/). No npm packages are needed; Node.js is only required for these tests, not to build or run the apps.
+Run the UI tests with `node --test tests\calendar-tooltip.test.cjs tests\calendar-week-numbers.test.cjs tests\calendar-ui.test.js tests\files-ui.test.js tests\people-keep-open.test.cjs tests\people-ui.test.cjs` using [Node.js 22 or later](https://nodejs.org/). No npm packages are needed; Node.js is only required for these tests, not to build or run the apps.
 
 The popup opens when the app starts. Pass `--background` to start with only the tray icon (that's what **Start with Windows** uses). Starting the app again opens the popup of the running instance.
 
