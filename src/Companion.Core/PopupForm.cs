@@ -24,6 +24,8 @@ public sealed partial class PopupForm : Form
 
     // Handles the app's own web messages (anything the shared host doesn't): (type, message).
     public Func<string, JsonElement, Task>? AppMessage;
+    public Action? SettingsRequested;
+    public Action? AccountChanging;
 
     public PopupForm(AppInfo app)
     {
@@ -221,6 +223,12 @@ public sealed partial class PopupForm : Form
     }
 
     public void RequestRefresh() => Post(new { type = "refresh" });
+
+    public void RequestSettings()
+    {
+        ShowPopup();
+        SettingsRequested?.Invoke();
+    }
 
     public void Post(object message)
     {

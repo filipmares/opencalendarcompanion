@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+  <title>Open Files Companion</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="top">
+    <div class="title" id="title">
+      <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h7l2 3h9v13H3V4Zm2 5v9h14V9H5Z"/></svg>
+      <strong>Files</strong>
+    </div>
+    <button id="reset-search" type="button" title="Clear the search term and reset all filters">Reset search</button>
+    <button id="menu-toggle" class="icon-btn" aria-label="More options" aria-expanded="false" aria-controls="menu">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+    </button>
+  </header>
+  <div id="search-view">
+    <form id="search-form" class="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 1 0 4.9 12l5.6 5.6 1.4-1.4-5.6-5.6A7 7 0 0 0 10 3Zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10Z"/></svg>
+      <input id="query" type="search" placeholder="Search file names" aria-label="Search Microsoft 365 files" aria-describedby="scope-label" autocomplete="off" maxlength="1000">
+    </form>
+    <div class="search-scope">
+      <span id="scope-label">File names only</span>
+      <button id="scope-toggle" type="button">Search file contents</button>
+    </div>
+    <nav class="filters" aria-label="File types">
+      <div id="filters"></div>
+      <button id="show-types" class="chip" type="button" title="Other file extensions" aria-controls="custom-types" aria-expanded="false">Other</button>
+      <button id="clear-types" class="icon-btn" title="Clear file types" aria-label="Clear file types" hidden>&times;</button>
+    </nav>
+    <div id="custom-types" hidden>
+      <div id="custom-filters" class="filters"></div>
+      <form id="extension-form" class="custom">
+        <input id="extension" aria-label="Custom file extension" placeholder=".extension" maxlength="13">
+        <button type="submit">Add type</button>
+        <button id="close-types" type="button" aria-label="Close custom file types">&times;</button>
+      </form>
+    </div>
+    <nav class="group-filters" aria-label="Filter results by group">
+      <div id="group-filters"></div>
+    </nav>
+    <main id="scroller">
+      <div id="status" role="status" aria-live="polite"></div>
+      <div id="error" role="alert" hidden></div>
+      <div id="results"></div>
+    </main>
+  </div>
+  <section id="settings-view" hidden aria-labelledby="settings-heading">
+    <div class="settings-header">
+      <h1 id="settings-heading">Settings</h1>
+      <button id="back">&larr; Back to files</button>
+    </div>
+    <div class="preference">
+      <label for="preference">Open files by default in</label>
+      <select id="preference"><option value="desktop">Desktop app</option><option value="web">Web browser</option></select>
+    </div>
+    <div class="preference">
+      <label for="search-default">Search by default</label>
+      <select id="search-default">
+        <option value="filename">File names only</option>
+        <option value="all">File names and contents</option>
+      </select>
+    </div>
+  </section>
+  <div id="notice" class="notice" role="status" hidden></div>
+  <footer id="search-footer">
+    <span id="count">Ready to search</span>
+    <button id="stats-trigger" type="button" aria-controls="search-stats" aria-expanded="false">Diagnostics</button>
+    <section id="search-stats" aria-labelledby="stats-trigger" hidden><dl id="stats"></dl></section>
+  </footer>
+  <div id="menu" class="menu" hidden aria-label="More options">
+    <button id="settings">Settings</button>
+    <button id="search-all">Search all files</button>
+    <button id="cancel">Cancel search</button>
+    <hr>
+    <button id="keep-open">Keep open</button>
+    <button id="dock-left">Dock left</button>
+    <button id="dock-right">Dock right</button>
+    <button id="dock-auto">Dock left with auto-hide</button>
+    <button id="undock">Undock</button>
+    <hr>
+    <button id="sign-in">Sign in</button>
+    <button id="switch-account">Switch account</button>
+    <button id="hide-window">Hide window</button>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

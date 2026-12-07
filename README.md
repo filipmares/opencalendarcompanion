@@ -1,16 +1,18 @@
-# Open Calendar Companion and Open People Companion
+# Open Calendar Companion, Open People Companion, and Open Files Companion
 
-Tiny Windows apps that you pin to your taskbar. Click **Open Calendar Companion** to see your Microsoft 365 calendar and join meetings with one click, without opening Outlook. Click **Open People Companion** to find people, see their contact details, and explore your org chart.
+Tiny Windows apps that you pin to your taskbar. Click **Open Calendar Companion** to see your Microsoft 365 calendar and join meetings with one click, without opening Outlook. Click **Open People Companion** to find people, see their contact details, and explore your org chart. Click **Open Files Companion** to search Microsoft 365 files and open them in a desktop app or browser.
 
-They are unofficial, open-source, read-only stand-ins for the Microsoft 365 "Calendar" and "People" companion apps, built to look and feel like them.
+They are unofficial, open-source, read-only stand-ins for the Microsoft 365 "Calendar", "People", and "Files" companion apps, built to look and feel like them.
 
 **This is an independent project. It is not a Microsoft product and is not affiliated with, endorsed by, or supported by Microsoft.**
 
 ## Screenshots
 
-Calendar, the People org chart, and a person's contact card. All screenshots use fictional demo data.
+Calendar, the People org chart, a person's contact card, and Files. All screenshots use fictional demo data.
 
 <img src="docs/screenshot.png" alt="Open Calendar Companion showing a day of demo meetings" width="300"> <img src="docs/people-org.png" alt="Open People Companion showing a navigable org chart" width="300"> <img src="docs/people-profile.png" alt="Open People Companion showing a contact card with Teams, email, and meeting actions" width="300">
+
+<img src="docs/files-search.png" alt="Open Files Companion showing a file from each result group" width="300"> <img src="docs/files-settings.png" alt="Files settings for the default app and search scope" width="300">
 
 ## Why this exists
 
@@ -21,10 +23,12 @@ This project is an homage to that fantastic app: a small, faithful, open-source 
 ## Install
 
 1. Download `OpenCompanion-v0.2.0-win-x64.zip` (or `win-arm64`) from [Releases](https://github.com/shanselman/opencalendarcompanion/releases/latest).
-2. Unzip it to a permanent, writable folder, for example `%LOCALAPPDATA%\Programs\OpenCompanion`, and run `OpenCalendarCompanion.exe` and/or `OpenPeopleCompanion.exe`. Each is one portable, self-contained file: no installer, no admin rights, no .NET install. Keep both executables together in the same folder.
+2. Unzip it to a permanent, writable folder, for example `%LOCALAPPDATA%\Programs\OpenCompanion`, and run the companion executables you want. Each is one portable, self-contained file: no installer, no admin rights, no .NET install. Keep the executables together in the same folder.
 3. While each is running, right-click its taskbar button and choose **Pin to taskbar**.
 
-Each app checks GitHub for a new version a few seconds after it starts, and asks before updating. Both exes ship in the same zip, so updating from either app updates both files in that folder; running companion apps close for the update, then the app that started it reopens. You can also choose **Check for updates...** from the tray menu. When upgrading manually from Calendar v0.1.x, exit the running apps and extract the new ZIP over your existing Calendar folder to keep its pinned shortcut working.
+Files is available from source until a published release includes `OpenFilesCompanion.exe`.
+
+Each app checks GitHub for a new version a few seconds after it starts, and asks before updating. All companion exes ship in the same zip, so updating from any app updates all files in that folder; running companion apps close for the update, then the app that started it reopens. The updater checks that every required executable exists before installing. You can also choose **Check for updates...** from the tray menu. When upgrading manually from Calendar v0.1.x, exit the running apps and extract the new ZIP over your existing Calendar folder to keep its pinned shortcut working.
 
 ## Features
 
@@ -59,6 +63,26 @@ Read-only by design. Creating or editing events opens Outlook on the web by defa
 
 The org chart comes from Microsoft Graph using an access token obtained through Outlook on the web. There is no separate app registration or consent prompt, but access still depends on your organization's policies and the permissions available in that session.
 
+## Files features
+
+- **Search** accessible, indexed OneDrive and SharePoint files by file name by default.
+- **Search file contents** broadens the current term on demand. Settings can make names and contents the default.
+- Files you created or edited come first, then files edited by your team and frequent collaborators, then other matches.
+- Each group sorts by latest update, then creation date, newest first, across result pages.
+- Filter **Word**, **Excel**, **PowerPoint**, **PDF**, and **Images** in one row. Choose **Other** on that row to add a file extension.
+- Windows supplies the installed file-type icons.
+- **Desktop**, **Web**, and **Copy link** work directly from each result.
+- **Settings** saves the default opening preference. The tray menu also opens Settings and includes **Start with Windows**.
+- **Reset search** in the title bar clears the term and all filters. Select **Diagnostics** in the footer for search statistics.
+- **Ctrl+Alt+F** opens the Files app.
+
+This is search, not a Recent or Shared-by activity feed. It does not use the retired file activity APIs.
+Priority uses indexed creator/editor metadata and the same people suggestions as People Companion, not chat or meeting contents.
+Missing indexed edit activity can leave a file in the other-results group.
+Creator filtering and verified local sync-path copying are not included in this version.
+Share is absent because no supported direct Microsoft 365 Share dialog was established. Use the file's web viewer for sharing.
+See the [Files guide](src/OpenFilesCompanion/README.md) for behavior and local testing.
+
 ## How it works
 
 There's no app registration and no admin consent. It uses the same sign-in you already have in your browser:
@@ -67,7 +91,9 @@ There's no app registration and no admin consent. It uses the same sign-in you a
 2. The app reads the access token that Outlook on the web sends with its own requests. The token is kept **in memory only**: it is never logged or written to disk, and it is refreshed as needed.
 3. That token is used to call the Outlook REST `calendarview` endpoint. Results are shown in a second WebView2 control that renders a small HTML/CSS/JS UI (`src/OpenCalendarCompanion/wwwroot`, embedded in the exe).
 
-The WebView2 profile (cookies, sign-in state) is stored in `%LOCALAPPDATA%\OpenCalendarCompanion` (or `%LOCALAPPDATA%\OpenPeopleCompanion`). **Sign in...** in the tray menu brings the sign-in window back. **Switch account** clears the profile and signs in again.
+People and Files use the captured Microsoft Graph token for their Graph requests. Each app embeds its own HTML/CSS/JS interface.
+
+The WebView2 profile (cookies, sign-in state) is stored separately in `%LOCALAPPDATA%\OpenCalendarCompanion`, `%LOCALAPPDATA%\OpenPeopleCompanion`, or `%LOCALAPPDATA%\OpenFilesCompanion`. **Sign in...** in the tray menu brings the sign-in window back. **Switch account** clears the profile and signs in again.
 
 ### Caveats
 
@@ -87,10 +113,11 @@ The WebView2 profile (cookies, sign-in state) is stored in `%LOCALAPPDATA%\OpenC
 ```powershell
 dotnet run --project src\OpenCalendarCompanion
 dotnet run --project src\OpenPeopleCompanion
+dotnet run --project src\OpenFilesCompanion
 ```
 
 Shared code (tray, taskbar popup, sign-in, updates) lives in `src\Companion.Core`. Run the regression tests with `dotnet test OpenCalendarCompanion.slnx`.
-Run the calendar UI tests with `node --test tests\calendar-tooltip.test.cjs tests\calendar-week-numbers.test.cjs tests\calendar-ui.test.js` using [Node.js 22 or later](https://nodejs.org/). No npm packages are needed; Node.js is only required for these tests, not to build or run the apps.
+Run the UI tests with `node --test tests\calendar-tooltip.test.cjs tests\calendar-week-numbers.test.cjs tests\calendar-ui.test.js tests\files-ui.test.js` using [Node.js 22 or later](https://nodejs.org/). No npm packages are needed; Node.js is only required for these tests, not to build or run the apps.
 
 The popup opens when the app starts. Pass `--background` to start with only the tray icon (that's what **Start with Windows** uses). Starting the app again opens the popup of the running instance.
 
@@ -102,7 +129,7 @@ dotnet publish src\OpenCalendarCompanion -c Release -r win-x64 --self-contained
 
 ### Releases and signing
 
-[`build.yml`](.github/workflows/build.yml) runs when a `v*` tag is pushed (for example `git tag vX.Y.Z && git push origin vX.Y.Z`). It uses GitVersion for the version, publishes self-contained x64 and ARM64 exes for both apps, signs them with Azure Trusted Signing, and attaches zips to a GitHub release. Each zip includes both executables, the README, and the MIT license. Those zips are what the in-app updater downloads. [`ci.yml`](.github/workflows/ci.yml) builds every push and pull request.
+[`build.yml`](.github/workflows/build.yml) runs when a `v*` tag is pushed (for example `git tag vX.Y.Z && git push origin vX.Y.Z`). It uses GitVersion for the version, publishes self-contained x64 and ARM64 exes for all three apps, signs them with Azure Trusted Signing, and attaches zips to a GitHub release. Each zip includes all three executables, the README, and the MIT license. Those zips are what the in-app updater downloads. [`ci.yml`](.github/workflows/ci.yml) builds every push and pull request.
 
 Signing runs only when `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID` are all set; otherwise the release is built unsigned. The optional repository variables `SIGNING_ENDPOINT`, `SIGNING_ACCOUNT`, and `SIGNING_PROFILE` override the Trusted Signing endpoint, account, and certificate profile.
 
@@ -113,6 +140,7 @@ The UI is plain HTML, CSS, and JavaScript with no build step. Open it in any bro
 ```
 src/OpenCalendarCompanion/wwwroot/index.html?demo&hour=8
 src/OpenPeopleCompanion/wwwroot/index.html?demo
+src/OpenFilesCompanion/wwwroot/index.html?demo
 ```
 
 Environment variables for debugging:

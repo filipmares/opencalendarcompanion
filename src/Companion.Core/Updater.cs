@@ -28,7 +28,7 @@ static class Updater
     internal static void ValidateArchive(string path)
     {
         using var archive = ZipFile.OpenRead(path);
-        foreach (var id in AppInfo.AllIds)
+        foreach (var id in AppInfo.RequiredIds)
             if (archive.GetEntry(id + ".exe") == null)
                 throw new InvalidDataException($"The update is missing {id}.exe. No applications were closed or updated.");
     }

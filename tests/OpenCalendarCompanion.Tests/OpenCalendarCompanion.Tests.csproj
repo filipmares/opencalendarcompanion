@@ -19,5 +19,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\OpenCalendarCompanion\OpenCalendarCompanion.csproj" />
     <ProjectReference Include="..\..\src\OpenPeopleCompanion\OpenPeopleCompanion.csproj" />
+    <ProjectReference Include="..\..\src\OpenFilesCompanion\OpenFilesCompanion.csproj" />
   </ItemGroup>
 </Project>

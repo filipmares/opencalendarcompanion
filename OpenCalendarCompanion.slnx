@@ -3,6 +3,7 @@
     <Project Path="src/Companion.Core/Companion.Core.csproj" />
     <Project Path="src/OpenCalendarCompanion/OpenCalendarCompanion.csproj" />
     <Project Path="src/OpenPeopleCompanion/OpenPeopleCompanion.csproj" />
+    <Project Path="src/OpenFilesCompanion/OpenFilesCompanion.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/OpenCalendarCompanion.Tests/OpenCalendarCompanion.Tests.csproj" />

@@ -46,9 +46,21 @@ sealed class TrayContext : ApplicationContext
         menu.Items.Add($"{app.OpenLabel}\tCtrl+Alt+{app.Hotkey}", null, (_, _) => popup?.ShowPopup());
         menu.Items.Add("Refresh", null, (_, _) => popup?.RequestRefresh());
         menu.Items.Add(DockMenu());
+        var settings = menu.Items.Add("Settings...", null, (_, _) => popup?.RequestSettings());
+        settings.Visible = false;
+        menu.Opening += (_, _) => settings.Visible = popup?.SettingsRequested != null;
         menu.Items.Add("Sign in...", null, (_, _) => { tokens?.ShowForSignIn(); popup?.RequestRefresh(); });
         menu.Items.Add(startup);
-        menu.Items.Add("Switch account...", null, async (_, _) => { if (tokens != null) await tokens.SwitchAccountAsync(); popup?.RequestRefresh(); });
+        menu.Items.Add("Switch account...", null, async (_, _) =>
+        {
+            try
+            {
+                popup?.AccountChanging?.Invoke();
+                if (tokens != null) await tokens.SwitchAccountAsync();
+                popup?.RequestRefresh();
+            }
+            catch (Exception ex) { MessageBox.Show(ex.Message, app.Name); }
+        });
         menu.Items.Add("Check for updates...", null, async (_, _) => await Updater.CheckAsync(app, interactive: true));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => ExitThread());

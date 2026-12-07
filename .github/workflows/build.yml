@@ -11,7 +11,7 @@ permissions:
 
 env:
   # Every companion app ships in the same portable ZIP.
-  APPS: OpenCalendarCompanion OpenPeopleCompanion
+  APPS: OpenCalendarCompanion OpenPeopleCompanion OpenFilesCompanion
 
 jobs:
   build:
@@ -141,7 +141,7 @@ jobs:
         files: artifacts/*.zip
         generate_release_notes: true
         body: |
-          ## Open Calendar and People Companions ${{ github.ref_name }}
+          ## Open Calendar, People, and Files Companions ${{ github.ref_name }}
 
           ### 📦 Downloads
 
@@ -150,7 +150,7 @@ jobs:
           | `OpenCompanion-${{ github.ref_name }}-win-x64.zip` | Intel/AMD 64-bit Windows |
           | `OpenCompanion-${{ github.ref_name }}-win-arm64.zip` | ARM64 Windows (Surface, Snapdragon) |
 
-          **Portable and self-contained**: unzip, run `OpenCalendarCompanion.exe` or `OpenPeopleCompanion.exe`, and pin them to your taskbar. No install, no .NET needed. It checks for updates on start.
+          **Portable and self-contained**: unzip, run `OpenCalendarCompanion.exe`, `OpenPeopleCompanion.exe`, or `OpenFilesCompanion.exe`, and pin them to your taskbar. No install, no .NET needed. Each app checks for updates on start.
 
           ---
         append_body: true
