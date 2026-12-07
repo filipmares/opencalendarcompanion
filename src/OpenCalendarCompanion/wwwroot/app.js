@@ -37,6 +37,8 @@ if (host) {
       $("dock").setAttribute("aria-label", label);
     } else if (m.type === "teamsAvailable") {
       state.teamsAvailable = m.available === true;
+    } else if (m.type === "keepOpenChanged") {
+      setKeepOpen(m.on, false);
     }
   });
 }
@@ -623,11 +625,13 @@ function setOpener(opener) {
   state.opener = opener;
   localStorage.setItem("appointmentOpener", opener);
 }
-function toggleKeepOpen() {
-  state.keepOpen = !state.keepOpen;
-  localStorage.setItem("keepOpen", String(state.keepOpen));
-  send({ type: "keepOpen", on: state.keepOpen });
+function setKeepOpen(on, notifyHost = true) {
+  state.keepOpen = on;
+  try { localStorage.setItem("keepOpen", String(on)); }
+  catch (err) { console.error(err); toast("Couldn't save Keep open setting."); }
+  if (notifyHost) send({ type: "keepOpen", on });
 }
+function toggleKeepOpen() { setKeepOpen(!state.keepOpen); }
 
 function toggleAllDay() {
   const show = !state.showAllDay;
@@ -680,9 +684,9 @@ $("nextWeek").onclick = () => select(addDays(state.selected, 7));
 $("newEvent").onclick = () => send({ type: "newEvent", opener: eventOpener() });
 const setDock = (side, autoHide = state.dock.autoHide) => send({ type: "dock", side, autoHide });
 $("dock").onclick = () => setDock(state.dock.side ? "" : "right");
-// With Keep open on, drag the header (not its buttons) to move the window.
+// Drag the header (not its buttons) to move the window; moving an undocked popup turns on Keep open.
 $("top").addEventListener("mousedown", (e) => {
-  if (state.keepOpen && e.button === 0 && !e.target.closest("button")) send({ type: "drag" });
+  if (e.button === 0 && !e.target.closest("button")) send({ type: "drag" });
 });
 $("dateHeading").onclick = () => {
   const el = $("monthPicker"), open = el.hidden;
@@ -691,11 +695,13 @@ $("dateHeading").onclick = () => {
   $("dateHeading").setAttribute("aria-expanded", String(open));
 };
 $("viewBtn").onclick = (e) => {
+  if (!$("menu").hidden) { hideMenu(); return; }
   const r = e.currentTarget.getBoundingClientRect();
   const setView = (v) => { state.view = v; localStorage.setItem("view", v); render(true); };
   showMenu(r.left, r.bottom + 4, [["Day", () => setView("day")], ["Agenda", () => setView("agenda")]]);
 };
 $("more").onclick = (e) => {
+  if (!$("menu").hidden) { hideMenu(); return; }
   const r = e.currentTarget.getBoundingClientRect();
   showMenu(r.right - 220, r.bottom + 4, [
     ["Refresh", () => refresh(true)],
@@ -734,7 +740,8 @@ $("search").addEventListener("input", (e) => {
   searchTimer = setTimeout(() => { state.query = e.target.value.trim(); render(true); }, 150);
 });
 
-document.addEventListener("click", (e) => { if (!$("menu").contains(e.target) && !e.target.closest("#viewBtn, #more")) hideMenu(); });
+// mousedown, not click: dragging the header starts a native move that swallows the click.
+document.addEventListener("mousedown", (e) => { if (!$("menu").contains(e.target) && !e.target.closest("#viewBtn, #more")) hideMenu(); }, true);
 document.addEventListener("contextmenu", (e) => { if (!e.defaultPrevented && e.target.tagName !== "INPUT") e.preventDefault(); });
 document.addEventListener("keydown", (e) => {
   const inInput = e.target.tagName === "INPUT";
@@ -750,7 +757,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.ctrlKey && e.key.toLowerCase() === "f") { e.preventDefault(); $("search").focus(); }
 });
 $("scroller").addEventListener("scroll", hideTooltip, { passive: true });
-addEventListener("blur", hideTooltip);
+addEventListener("blur", () => { hideTooltip(); hideMenu(); });
 dark.addEventListener("change", () => render());
 addEventListener("resize", () => render());
 

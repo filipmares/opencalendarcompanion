@@ -147,4 +147,6 @@ main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction
 }
 .menu button { display: block; width: 100%; text-align: left; padding: 7px 12px; border-radius: 4px; }
 .menu button:hover, .menu button:focus { background: var(--surface-hover); outline: none; }
+.menu [role="menuitemcheckbox"]::before { display: inline-block; width: 1.5em; content: ""; }
+.menu [role="menuitemcheckbox"][aria-checked="true"]::before { content: "\2713"; }
 .menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }

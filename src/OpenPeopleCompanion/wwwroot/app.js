@@ -32,6 +32,8 @@ if (host) {
       refresh();
     } else if (m.type === "shown") {
       onShown();
+    } else if (m.type === "keepOpenChanged") {
+      setKeepOpen(m.on, false);
     }
   });
 }
@@ -73,7 +75,7 @@ function toast(text) {
 function showMenu(x, y, items) {
   const el = $("menu");
   el.replaceChildren(...items.filter(Boolean).map((it) => it === "-" ? h("hr") :
-    h("button", { role: "menuitem", onclick: () => { hideMenu(); it[1](); } }, it[0])));
+    h("button", { role: "menuitem", ...it[2], onclick: () => { hideMenu(); it[1](); } }, it[0])));
   el.hidden = false;
   const r = el.getBoundingClientRect();
   el.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + "px";
@@ -97,6 +99,7 @@ const state = {
   query: "",
   stack: [],          // people opened from a list; the last one is shown
   lastShown: Date.now(),
+  keepOpen: localStorage.getItem("keepOpen") === "true",
 };
 const navigation = new Map();
 let nextNavigationId = 0;
@@ -473,7 +476,17 @@ function openPerson(p) {
 }
 function goBack() { if (state.stack.length) history.back(); }
 
+function setKeepOpen(on, notifyHost = true) {
+  state.keepOpen = on;
+  try { localStorage.setItem("keepOpen", String(on)); }
+  catch (err) { console.error(err); toast("Couldn't save Keep open setting."); }
+  if (notifyHost) send({ type: "keepOpen", on });
+}
+
 // ---------- wiring ----------
+$("top").addEventListener("mousedown", (e) => {
+  if (e.button === 0 && !e.target.closest("button")) send({ type: "drag" });
+});
 for (const b of $("tabs").children) b.onclick = () => {
   const wasPerson = state.stack.length > 0;
   state.tab = b.dataset.tab;
@@ -486,10 +499,13 @@ for (const b of $("tabs").children) b.onclick = () => {
 };
 
 $("more").onclick = (e) => {
+  if (!$("menu").hidden) { hideMenu(); return; }
   const r = e.currentTarget.getBoundingClientRect();
   showMenu(r.right - 220, r.bottom + 4, [
     ["Refresh", refresh],
     ["Open Outlook People", () => send({ type: "open", url: "https://outlook.office.com/people/" })],
+    "-",
+    ["Keep open", () => setKeepOpen(!state.keepOpen), { role: "menuitemcheckbox", "aria-checked": String(state.keepOpen) }],
     "-",
     ["About Open People Companion", () => send({ type: "open", url: "https://github.com/shanselman/opencalendarcompanion" })],
   ]);
@@ -507,7 +523,9 @@ $("search").addEventListener("input", (e) => {
   }, 250);
 });
 
-document.addEventListener("click", (e) => { if (!$("menu").contains(e.target) && !e.target.closest("#more")) hideMenu(); });
+// mousedown, not click: dragging the header starts a native move that swallows the click.
+document.addEventListener("mousedown", (e) => { if (!$("menu").contains(e.target) && !e.target.closest("#more")) hideMenu(); }, true);
+window.addEventListener("blur", hideMenu);
 document.addEventListener("contextmenu", (e) => { if (!e.defaultPrevented && e.target.tagName !== "INPUT") e.preventDefault(); });
 document.addEventListener("keydown", (e) => {
   const inInput = e.target.tagName === "INPUT";
@@ -523,6 +541,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 saveNavigation(true);
+if (state.keepOpen) send({ type: "keepOpen", on: true });
 render();
 
 // ---------- demo data (used when opened outside the app, e.g. for screenshots) ----------

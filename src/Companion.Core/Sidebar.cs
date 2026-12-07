@@ -47,7 +47,7 @@ public sealed partial class PopupForm
         (dock, this.autoHide) = (side, autoHide);
         var corner = Docked ? 1 : 2; // DWMWCP_DONOTROUND : DWMWCP_ROUND
         DwmSetWindowAttribute(Handle, 33, ref corner, sizeof(int));
-        TopMost = true;
+        TopMost = Docked || !keepOpen;
         if (!Docked)
         {
             Padding = Padding.Empty;

@@ -43,7 +43,8 @@ class Element {
 
 function calendar(storage = new Map(), saveError = null) {
   const elements = new Map([...html.matchAll(/id="([^"]+)"/g)].map((m) => [m[1], new Element()]));
-  const messages = [], errors = [], timers = new Map();
+  elements.get("menu").hidden = true;
+  const messages = [], errors = [], timers = new Map(), documentListeners = {}, windowListeners = {};
   let onMessage, timerId = 0;
   const context = createContext({
     document: {
@@ -51,7 +52,7 @@ function calendar(storage = new Map(), saveError = null) {
       createElement: (tag) => new Element(tag),
       createElementNS: (_, tag) => new Element(tag),
       documentElement: new Element("html"),
-      addEventListener() {},
+      addEventListener: (name, fn) => { documentListeners[name] = fn; },
     },
     window: { chrome: { webview: {
       postMessage: (message) => messages.push(message),
@@ -73,7 +74,7 @@ function calendar(storage = new Map(), saveError = null) {
     console: { error: (...args) => errors.push(args) },
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     getComputedStyle: () => ({ getPropertyValue: () => "64" }),
-    addEventListener() {},
+    addEventListener: (name, fn) => { windowListeners[name] = fn; },
     setInterval() {},
     setTimeout: (fn, delay) => { timers.set(++timerId, { fn, delay }); return timerId; },
     clearTimeout: (id) => timers.delete(id),
@@ -88,7 +89,7 @@ function calendar(storage = new Map(), saveError = null) {
     button.click();
   };
   return {
-    get, choose, messages, errors, storage,
+    get, choose, messages, errors, storage, documentListeners, windowListeners,
     receive: (data) => onMessage({ data }),
     read: (expression) => runInContext(expression, context),
     reply: async (events, request = messages.filter((m) => m.type === "load").at(-1)) => {
@@ -225,6 +226,7 @@ test("Teams is offered only when installed, and a saved Teams choice falls back 
   const app = calendar(new Map([["appointmentOpener", "teams"]]));
   app.get("more").click();
   assert.ok(!app.get("menu").children.some((c) => c.textContent === "Open events in Teams"));
+  app.get("more").click();
   app.get("newEvent").click();
   assert.equal(app.messages.at(-1).opener, "web");
   app.read("state.teamsAvailable = true");
@@ -310,3 +312,40 @@ test("load failure shows an error pill with a Try again button that clears stale
   assert.equal(status.hidden, true);
 });
 
+
+test("dragging the header asks the host to move the window even before Keep open is on", () => {
+  const app = calendar();
+  const down = app.get("top").listeners.mousedown;
+  const before = app.messages.length;
+  down({ button: 2, target: { closest: () => null } });
+  down({ button: 0, target: { closest: () => ({}) } });
+  assert.equal(app.messages.length, before);
+  down({ button: 0, target: { closest: () => null } });
+  assert.equal(app.messages.at(-1).type, "drag");
+});
+
+test("a completed native drag checks Keep open without repeating the host request", () => {
+  const app = calendar();
+  const before = app.messages.length;
+  app.receive({ type: "keepOpenChanged", on: true });
+  assert.equal(app.storage.get("keepOpen"), "true");
+  assert.equal(app.messages.length, before);
+  app.get("more").click();
+  const item = app.get("menu").children.find((c) => c.textContent === "Keep open");
+  assert.equal(item.attributes["aria-checked"], "true");
+});
+
+test("menus close when the title bar is pressed, the window loses focus, or the button is clicked again", () => {
+  const app = calendar();
+  const menu = app.get("menu");
+  menu.contains = (target) => target === menu;
+  app.get("more").click();
+  app.documentListeners.mousedown({ target: { closest: () => null } });
+  assert.equal(menu.hidden, true);
+  app.get("viewBtn").click();
+  app.windowListeners.blur();
+  assert.equal(menu.hidden, true);
+  app.get("more").click();
+  app.get("more").click();
+  assert.equal(menu.hidden, true);
+});

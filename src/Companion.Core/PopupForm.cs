@@ -49,16 +49,23 @@ public sealed partial class PopupForm : Form
     void SetKeepOpen(bool on)
     {
         keepOpen = on;
-        TopMost = !on;
+        if (!Docked) TopMost = !on;
         if (!on) keptBounds = null;
     }
 
+    // Dragging an undocked popup to a new spot turns on Keep open, so it stays where you put it.
     void BeginDrag()
     {
-        if (!keepOpen || !IsOpen) return;
+        if (!IsOpen || (Docked && !keepOpen)) return;
+        var start = Location;
         ReleaseCapture();
         SendMessage(Handle, 0x00A1, 2, 0); // WM_NCLBUTTONDOWN on HTCAPTION: Windows moves the window until release
-        keptBounds = Bounds;
+        if (!keepOpen && !Docked && Location != start)
+        {
+            SetKeepOpen(true);
+            Post(new { type = "keepOpenChanged", on = true });
+        }
+        if (keepOpen) keptBounds = Bounds;
     }
 
     // WS_MINIMIZEBOX | WS_SYSMENU let the taskbar button minimize and restore a borderless window.
