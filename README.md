@@ -45,7 +45,7 @@ IT admins can turn off update checks by setting the `DisableUpdateCheck` DWORD t
 - **Hover over an event** to see its full subject, time, location, and organizer.
 - **Right-click an event** to join it, copy the meeting link, open it in Outlook or Teams, or email the organizer.
 - **Dock as a sidebar** on the left or right edge, always visible or auto-hidden. Drag the inner edge to resize.
-- Follows the Windows light or dark theme. Options to start with Windows (quietly, in the background) and to switch accounts.
+- Follows the Windows light or dark theme, or pick **Light** or **Dark** from the tray's Theme menu (or the ••• menu in the calendar). Options to start with Windows (quietly, in the background) and to switch accounts.
 - Closing its taskbar window, or **Exit** from the tray menu, quits the app.
 
 Read-only by design. Creating or editing events opens Outlook on the web by default. The **...** menu can switch this to Outlook Classic, which opens the matching appointment directly (if it can't find it, the event opens on the web instead), or to Teams when the Teams app is installed.

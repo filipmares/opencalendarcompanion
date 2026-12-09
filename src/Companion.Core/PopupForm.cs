@@ -45,6 +45,24 @@ public sealed partial class PopupForm : Form
         Deactivate += (_, _) => { if (!keepOpen) HidePopup(); };
     }
 
+    // Theme: "system" follows Windows; "light" or "dark" forces the page's prefers-color-scheme.
+    string theme = "system";
+    public string Theme => theme;
+
+    public void SetTheme(string value)
+    {
+        theme = value is "light" or "dark" ? value : "system";
+        Settings.SetValue("Theme", theme);
+        if (view.CoreWebView2 is { } cw)
+            cw.Profile.PreferredColorScheme = theme switch
+            {
+                "light" => CoreWebView2PreferredColorScheme.Light,
+                "dark" => CoreWebView2PreferredColorScheme.Dark,
+                _ => CoreWebView2PreferredColorScheme.Auto,
+            };
+        Post(new { type = "theme", theme });
+    }
+
     // Keep open: a normal window that stays put when you click away and can be dragged by its header.
     bool keepOpen;
     Rectangle? keptBounds;
@@ -95,7 +113,12 @@ public sealed partial class PopupForm : Form
         cw.Settings.IsZoomControlEnabled = false;
         cw.WebMessageReceived += OnMessage;
         cw.NewWindowRequested += (_, e) => { e.Handled = true; OpenUrl(e.Uri); };
-        cw.NavigationCompleted += (_, _) => Post(new { type = "dock", side = dock, autoHide });
+        cw.NavigationCompleted += (_, _) =>
+        {
+            Post(new { type = "dock", side = dock, autoHide });
+            Post(new { type = "theme", theme = Theme });
+        };
+        SetTheme(Settings.GetValue("Theme") as string ?? "system");
         cw.Navigate($"https://{app.VirtualHost}/index.html");
         WindowState = FormWindowState.Minimized;
         Opacity = 1;
@@ -263,6 +286,7 @@ public sealed partial class PopupForm : Form
             case "mail": OpenUrl(MailtoUrl(Str(m, "to"), Str(m, "subject"))); break;
             case "hide": HidePopup(); break;
             case "dock": SetDock(Str(m, "side"), m.TryGetProperty("autoHide", out var a) && a.GetBoolean()); break;
+            case "theme": SetTheme(Str(m, "theme")); break;
             case "keepOpen": SetKeepOpen(m.TryGetProperty("on", out var on) && on.ValueKind == JsonValueKind.True); break;
             case "drag": BeginDrag(); break;
             default:
