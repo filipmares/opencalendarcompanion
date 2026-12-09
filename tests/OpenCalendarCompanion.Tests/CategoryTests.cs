@@ -32,6 +32,8 @@ public class CategoryTests
         var data = await source.GetAsync(DateTime.Today, DateTime.Today.AddDays(1), ["gmail/1", "broken", "missing"]);
 
         Assert.Equal(["Default event", "Gmail & event"], data.Events.Select(e => e.Subject));
+        Assert.Equal("Private", data.Events[0].Sensitivity);
+        Assert.Equal("Normal", data.Events[1].Sensitivity);
         Assert.Null(data.Events[0].CalendarId);
         Assert.Equal("gmail/1", data.Events[1].CalendarId);
         Assert.Equal(["Broken"], data.FailedCalendars);
@@ -62,8 +64,9 @@ public class CategoryTests
 
         public List<string> Paths { get; } = [];
 
-        static string Event(string subject) =>
+        static string Event(string subject, string? sensitivity = null) =>
             "{\"value\":[{\"Id\":\"" + subject + "\",\"Subject\":\"" + subject +
+            (sensitivity == null ? "" : "\",\"Sensitivity\":\"" + sensitivity) +
             "\",\"Start\":{\"DateTime\":\"2026-12-08T09:00:00.0000000\"},\"End\":{\"DateTime\":\"2026-12-08T10:00:00.0000000\"}}]}";
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -84,7 +87,7 @@ public class CategoryTests
                 : path.EndsWith("/me/calendars", StringComparison.Ordinal)
                     ? Calendars
                 : path.EndsWith("/me/calendarview", StringComparison.Ordinal)
-                    ? Event("Default event")
+                    ? Event("Default event", "Private")
                 : path.EndsWith("/calendarview", StringComparison.Ordinal)
                     ? Event("Gmail &amp; event")
                     : throw new InvalidOperationException("Unexpected Outlook endpoint.");

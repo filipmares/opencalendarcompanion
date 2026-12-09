@@ -44,6 +44,7 @@ IT admins can turn off update checks by setting the `DisableUpdateCheck` DWORD t
 - **Freshness before Join.** Calendar refreshes after wake and every five minutes. Saved events remain visible during a refresh or network failure, but Join and Copy meeting link stay disabled until verified. A failed refresh shows an explicit warning and **Try again**.
 - **Search** across subject, location, organizer, and body preview.
 - **Hover over an event** to see its full subject, time, location, and organizer.
+- **Private, personal, and confidential events** show a lock icon, and the tooltip names the Outlook sensitivity.
 - **Right-click an event** to join it, copy the meeting link, open it in Outlook or Teams, or email the organizer.
 - **Dock as a sidebar** on the left or right edge, always visible or auto-hidden. Drag the inner edge to resize.
 - Follows the Windows light or dark theme, or pick **Light** or **Dark** from the tray's Theme menu (or the ••• menu in the calendar). Options to start with Windows (quietly, in the background) and to switch accounts.
