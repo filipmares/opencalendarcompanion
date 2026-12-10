@@ -443,3 +443,15 @@ test("browser demos cannot send native requests through another host's WebView2 
   assert.equal(ui.read("state.files.length"), 15);
   assert.equal(ui.messages.length, 0);
 });
+
+test("Check for updates in the three-dot menu works with a host and is disabled in browser demo", () => {
+  const ui = app();
+  assert.equal(ui.get("check-updates").disabled, false);
+  ui.get("check-updates").click();
+  assert.equal(ui.messages.at(-1).type, "checkUpdates");
+
+  const demo = app(new Map(), null, "example.invalid");
+  assert.equal(demo.get("check-updates").disabled, true);
+  demo.get("check-updates").click();
+  assert.equal(demo.messages.length, 0);
+});
