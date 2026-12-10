@@ -155,6 +155,7 @@ main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction
 .join.icon-only { padding: 0 6px; }
 .has-join .first.icon-pad { padding-right: 36px; }
 .recur { position: absolute; right: 8px; bottom: 6px; width: 16px; height: 16px; fill: var(--ink-2); }
+.sensitivity { width: 12px; height: 12px; margin-right: 4px; vertical-align: -1px; fill: currentColor; flex: none; }
 
 .agenda { padding: 4px 0 64px; }
 .ag-day { position: sticky; top: 0; z-index: 2; padding: 10px 16px 6px; background: var(--grid-bg); font-weight: 600; border-bottom: 1px solid var(--line); }

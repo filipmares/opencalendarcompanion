@@ -131,6 +131,7 @@ const ICONS = {
   recur: "M14.6 4.9A6.5 6.5 0 0 0 3.6 8.4a.5.5 0 1 0 .98.2A5.5 5.5 0 0 1 13.9 5.6H12a.5.5 0 0 0 0 1h3a.5.5 0 0 0 .5-.5v-3a.5.5 0 0 0-1 0v1.8Zm-9.2 10.2a6.5 6.5 0 0 0 11-3.5.5.5 0 1 0-.98-.2 5.5 5.5 0 0 1-9.32 3H8a.5.5 0 0 0 0-1H5a.5.5 0 0 0-.5.5v3a.5.5 0 0 0 1 0v-1.8Z",
   chevL: "M12.35 15.85a.5.5 0 0 1-.7 0L6.15 10.35a.5.5 0 0 1 0-.7l5.5-5.5a.5.5 0 0 1 .7.7L7.21 10l5.14 5.15a.5.5 0 0 1 0 .7Z",
   chevR: "M7.65 4.15a.5.5 0 0 1 .7 0l5.5 5.5a.5.5 0 0 1 0 .7l-5.5 5.5a.5.5 0 0 1-.7-.7L12.79 10 7.65 4.85a.5.5 0 0 1 0-.7Z",
+  lock: "M10 2a3 3 0 0 0-3 3v2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-1V5a3 3 0 0 0-3-3Zm2 5H8V5a2 2 0 1 1 4 0v2Z",
 };
 function icon(name, cls) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -336,12 +337,24 @@ function details(ev) {
   return [ev.location, ev.isOrganizer ? null : ev.organizer].filter(Boolean);
 }
 
+// Outlook sensitivity: Normal, Personal, Private, or Confidential.
+function isSensitive(ev) { return !!ev.sensitivity && ev.sensitivity !== "Normal"; }
+
+function sensitivityIcon(ev) {
+  if (!isSensitive(ev)) return null;
+  const svg = icon("lock", "sensitivity");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", ev.sensitivity);
+  return svg;
+}
+
 function eventTooltip(ev) {
   const end = ev.isAllDay ? addDays(ev.e, -1) : ev.e;
   const format = (date) => `${ev.isAllDay ? "All day" : fmtTime.format(date)}, ${fmtAgendaDay.format(date)}`;
   const organizer = ev.organizer || (ev.isOrganizer ? "You" : null);
   return [ev.subject, `Starts: ${format(ev.s)}`, `Ends: ${format(end)}`,
     ev.location && `Location: ${ev.location}`, organizer && `Organizer: ${organizer}`,
+    ev.sensitivity && ev.sensitivity !== "Normal" && `Sensitivity: ${ev.sensitivity}`,
     calendarOf(ev) && `Calendar: ${calendarOf(ev).name}`].filter(Boolean).join("\n");
 }
 
@@ -355,7 +368,7 @@ function renderDay(scroll) {
     attachTooltip(h("div", { class: ["event", "compact", ...statusClasses(ev)].join(" "), style: colorVars(ev), tabindex: 0,
       onclick: () => openEvent(ev), oncontextmenu: (e) => eventMenu(e, ev),
       onkeydown: (e) => { if (e.key === "Enter") openEvent(ev); } },
-      h("span", { class: "line" }, h("span", { class: "t" }, ev.subject))), ev)));
+      h("span", { class: "line" }, h("span", { class: "t" }, sensitivityIcon(ev), ev.subject))), ev)));
 
   const grid = h("div", { class: "grid" });
   for (let hr = 0; hr < 24; hr++) {
@@ -383,11 +396,11 @@ function renderDay(scroll) {
     if (height < 40) {
       cls.push("compact");
       if (height < 26) cls.push("tiny");
-      body = [h("span", { class: "line first" }, h("span", { class: "t" }, ev.subject), extra.length ? " " + extra.join(" ") : "")];
+      body = [h("span", { class: "line first" }, h("span", { class: "t" }, sensitivityIcon(ev), ev.subject), extra.length ? " " + extra.join(" ") : "")];
     } else if (height < 60) {
-      body = [h("span", { class: "line t first" }, ev.subject), extra.length ? h("span", { class: "line sub" }, extra.join(" ")) : null];
+      body = [h("span", { class: "line t first" }, sensitivityIcon(ev), ev.subject), extra.length ? h("span", { class: "line sub" }, extra.join(" ")) : null];
     } else {
-      body = [h("span", { class: (height >= 90 ? "wrap" : "line") + " t first" }, ev.subject),
+      body = [h("span", { class: (height >= 90 ? "wrap" : "line") + " t first" }, sensitivityIcon(ev), ev.subject),
         ...extra.map((x) => h("span", { class: "line sub" }, x))];
     }
     if (ev.joinUrl && height >= 18) {
@@ -398,7 +411,7 @@ function renderDay(scroll) {
     }
     if (ev.isRecurring && height >= 56 && pxWidth > 80) body.push(icon("recur", "recur"));
     grid.append(attachTooltip(h("div", {
-      class: cls.join(" "), tabindex: 0, role: "button", "aria-label": `${ev.subject}, ${fmtTime.format(ev.s)} to ${fmtTime.format(ev.e)}`,
+      class: cls.join(" "), tabindex: 0, role: "button", "aria-label": `${ev.subject}, ${fmtTime.format(ev.s)} to ${fmtTime.format(ev.e)}${isSensitive(ev) ? `, ${ev.sensitivity}` : ""}`,
       style: { ...colorVars(ev), top: top + "px", height: height + "px",
         left: `calc(${it.col / it.cols * 100}% + 1px)`, width: `calc(${it.span / it.cols * 100}% - 3px)` },
       onclick: () => openEvent(ev), oncontextmenu: (e) => eventMenu(e, ev),
@@ -473,7 +486,7 @@ function agendaList(groups, emptyText) {
         onclick: () => openEvent(ev), oncontextmenu: (e) => eventMenu(e, ev), onkeydown: (e) => { if (e.key === "Enter") openEvent(ev); } },
         h("div", { class: "ag-time" }, time, ev.isAllDay ? null : h("div", { class: "sub" }, fmtTime.format(ev.e))),
         h("div", { class: "ag-bar" }),
-        h("div", { class: "ag-body" }, h("div", { class: "t" }, ev.subject),
+        h("div", { class: "ag-body" }, h("div", { class: "t" }, sensitivityIcon(ev), ev.subject),
           details(ev).length ? h("div", { class: "sub" }, details(ev).join(" · ")) : null),
         ev.joinUrl ? joinButton(ev) : null), ev));
     }
@@ -877,7 +890,7 @@ function demoData(start) {
       ev(d, [9, 0], [10, 0], "Design review", { location: "https://example.zoom.us/j/123456789", organizer: "Avery Lee", joinUrl: "https://example.zoom.us/j/123456789", category: "Green", isRecurring: true }),
       ev(d, [10, 0], [10, 30], "Team standup", { location: "Microsoft Teams Meeting", organizer: "Chris Park", joinUrl: "https://teams.microsoft.com/l/meetup-join/demo", category: "Olive" }),
       ev(d, [10, 30], [11, 0], "drive", { organizer: "You", category: "Plum", isOrganizer: true }),
-      ev(d, [11, 0], [12, 0], "Lunch with a friend", { location: "Sunrise Bagels", category: "Green", isOrganizer: true }),
+      ev(d, [11, 0], [12, 0], "Lunch with a friend", { location: "Sunrise Bagels", category: "Green", isOrganizer: true, sensitivity: "Private" }),
       ev(d, [12, 0], [15, 30], "DRIVE", { category: "Plum", isOrganizer: true }),
       ev(d, [12, 30], [13, 0], "Sync with Morgan", { location: "Microsoft Teams Meeting", organizer: "Morgan Diaz", joinUrl: "https://teams.microsoft.com/l/meetup-join/demo2" }),
       ev(d, [12, 30], [13, 0], "Following up on the roadmap", { organizer: "Sam Rivera", category: "Red", showAs: "Tentative", response: "TentativelyAccepted" }),

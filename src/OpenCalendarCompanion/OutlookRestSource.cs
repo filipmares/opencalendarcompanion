@@ -11,7 +11,7 @@ public sealed record CalendarEvent(
     string Id, string Subject, string Start, string End, bool IsAllDay, bool IsCancelled,
     string ShowAs, string Response, string? Location, string? Organizer, string? OrganizerEmail,
     bool IsOrganizer, bool IsRecurring, string? Category, string? JoinUrl, string? WebLink, string? Preview,
-    string? CalendarId = null);
+    string? CalendarId = null, string Sensitivity = "Normal");
 
 public sealed record CalendarInfo(string Id, string Name, string? Color, string? HexColor, bool IsDefault, string? Owner);
 
@@ -29,7 +29,7 @@ public interface ICalendarSource
 // Reads the signed-in user's calendar from the Outlook REST API (the same API Outlook on the web uses).
 sealed partial class OutlookRestSource(ITokenProvider tokens, HttpClient? client = null) : ICalendarSource
 {
-    const string Select = "Subject,Start,End,Categories,IsOnlineMeeting,OnlineMeeting,OnlineMeetingUrl,ShowAs,ResponseStatus,Location,Organizer,IsAllDay,IsCancelled,Type,WebLink,IsOrganizer,BodyPreview,SeriesMasterId";
+    const string Select = "Subject,Start,End,Categories,IsOnlineMeeting,OnlineMeeting,OnlineMeetingUrl,ShowAs,ResponseStatus,Location,Organizer,IsAllDay,IsCancelled,Type,WebLink,IsOrganizer,BodyPreview,SeriesMasterId,Sensitivity";
     static readonly HttpClient SharedHttp = new();
     readonly HttpClient http = client ?? SharedHttp;
 
@@ -155,7 +155,8 @@ sealed partial class OutlookRestSource(ITokenProvider tokens, HttpClient? client
             Category: cats is { Count: > 0 } ? (string?)cats[0] : null,
             JoinUrl: join,
             WebLink: CalendarItemUrl(S("WebLink")),
-            Preview: preview);
+            Preview: preview,
+            Sensitivity: S("Sensitivity") ?? "Normal");
     }
 
     // "2026-05-04T09:00:00.0000000" -> "2026-05-04T09:00:00" (local time, which JavaScript parses as local).

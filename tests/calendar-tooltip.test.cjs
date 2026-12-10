@@ -42,6 +42,16 @@ test("timed events expose full subject, times, location, and organizer", () => {
   ].join("\n"));
 });
 
+test("non-normal sensitivity is named before the calendar", () => {
+  const tooltip = context.eventTooltip({
+    subject: "Doctor", s: new Date(2026, 11, 4, 8), e: new Date(2026, 11, 4, 9),
+    sensitivity: "Private", calendar: { name: "Calendar" },
+  });
+  assert.deepEqual(tooltip.split("\n").slice(-2), ["Sensitivity: Private", "Calendar: Calendar"]);
+  const normal = context.eventTooltip({ subject: "Sync", s: new Date(2026, 11, 4, 8), e: new Date(2026, 11, 4, 9), sensitivity: "Normal" });
+  assert.ok(!normal.includes("Sensitivity"));
+});
+
 test("all-day events show the inclusive last day", () => {
   const tooltip = context.eventTooltip({
     subject: "Time off",
