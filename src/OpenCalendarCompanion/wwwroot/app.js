@@ -756,6 +756,7 @@ function showMenu(x, y, items) {
     h("button", { role: "menuitem", ...it[2], disabled: !it[1],
       onclick: it[1] && (() => { hideMenu(); it[1](); }) }, it[0])));
   el.hidden = false;
+  el.scrollTop = 0;
   const r = el.getBoundingClientRect();
   el.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + "px";
   el.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + "px";
@@ -833,6 +834,7 @@ $("more").onclick = (e) => {
     ...[["system", "Match Windows theme"], ["light", "Light theme"], ["dark", "Dark theme"]].map(([t, label]) =>
       [label, () => send({ type: "theme", theme: t }), { role: "menuitemradio", "aria-checked": String(state.theme === t) }]),
     "-",
+    ["Check for updates…", () => send({ type: "checkUpdates" })],
     ["About Open Calendar Companion", () => send({ type: "open", url: "https://github.com/shanselman/opencalendarcompanion" })],
   ]);
 };

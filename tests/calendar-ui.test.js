@@ -512,3 +512,10 @@ test("search failure offers an explicit retry without a request loop", async () 
   findClass(app.get("scroller"), "status-action").click();
   assert.ok(app.messages.length > before);
 });
+
+test("Check for updates in the three-dot menu requests an update check and closes the menu", () => {
+  const app = calendar();
+  app.choose("more", "Check for updates…");
+  assert.equal(app.messages.at(-1).type, "checkUpdates");
+  assert.equal(app.get("menu").hidden, true);
+});

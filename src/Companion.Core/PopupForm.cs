@@ -344,6 +344,9 @@ public sealed partial class PopupForm : Form
             case "theme": SetTheme(Str(m, "theme")); break;
             case "keepOpen": SetKeepOpen(m.TryGetProperty("on", out var on) && on.ValueKind == JsonValueKind.True); break;
             case "drag": BeginDrag(); break;
+            case "checkUpdates":
+                if (!IsDisposed && IsHandleCreated) BeginInvoke(() => _ = Updater.CheckAsync(app, interactive: true));
+                break;
             default:
                 if (AppMessage != null) await AppMessage(type, m.Clone());
                 break;

@@ -86,4 +86,35 @@ public class UpdaterTests
         }
         finally { Directory.Delete(folder, true); }
     }
+
+    [Fact]
+    public void ManualCheckSupersedesPendingStartupCheckAndAllowsLaterManualChecks()
+    {
+        var gate = new Updater.CheckGate();
+
+        Assert.True(gate.TryEnter(isInteractive: true));
+        Assert.True(gate.Interactive);
+        Assert.False(gate.TryEnter(isInteractive: true));
+        gate.Exit();
+
+        Assert.False(gate.TryEnter(isInteractive: false));
+        Assert.True(gate.TryEnter(isInteractive: true));
+        gate.Exit();
+    }
+
+    [Fact]
+    public void ManualCheckPromotesInFlightBackgroundCheckToInteractive()
+    {
+        var gate = new Updater.CheckGate();
+
+        Assert.True(gate.TryEnter(isInteractive: false));
+        Assert.False(gate.Interactive);
+        Assert.False(gate.TryEnter(isInteractive: true));
+        Assert.True(gate.Interactive);
+        gate.Exit();
+
+        Assert.False(gate.Interactive);
+        Assert.True(gate.TryEnter(isInteractive: true));
+        gate.Exit();
+    }
 }

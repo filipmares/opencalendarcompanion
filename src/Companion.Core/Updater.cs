@@ -10,7 +10,38 @@ namespace Companion;
 static class Updater
 {
     static UpdatumManager? manager;
-    static bool busy;
+    static readonly CheckGate gate = new();
+
+    internal sealed class CheckGate
+    {
+        readonly object sync = new();
+        bool busy, manualStarted, interactive;
+
+        public bool Interactive { get { lock (sync) return interactive; } }
+
+        // Returns true if this caller should run the check now; false if skipped or merged into an active check.
+        public bool TryEnter(bool isInteractive)
+        {
+            lock (sync)
+            {
+                if (isInteractive) manualStarted = true;
+                else if (manualStarted) return false;
+                if (busy)
+                {
+                    if (isInteractive) interactive = true;
+                    return false;
+                }
+                busy = true;
+                interactive = isInteractive;
+                return true;
+            }
+        }
+
+        public void Exit()
+        {
+            lock (sync) { busy = false; interactive = false; }
+        }
+    }
 
     internal const string PolicyKey = @"Software\Policies\OpenCompanion";
 
@@ -58,38 +89,41 @@ static class Updater
 
     public static async Task CheckAsync(AppInfo app, bool interactive)
     {
-        if (UpdatesDisabledByPolicy())
+        if (!interactive)
         {
-            if (interactive) Prompt($"Updates for {app.Name} are managed by your administrator.", app.Name);
-            return;
+            // OCC_PIN marks a local debug session; don't nag it with release updates.
+            if (Environment.GetEnvironmentVariable("OCC_PIN") == "1") return;
+            await Task.Delay(TimeSpan.FromSeconds(5));
         }
+        if (!gate.TryEnter(interactive)) return;
 
-        // OCC_PIN marks a local debug session; don't nag it with release updates.
-        if (busy || (!interactive && Environment.GetEnvironmentVariable("OCC_PIN") == "1")) return;
-        busy = true;
         var installing = false;
         try
         {
+            if (UpdatesDisabledByPolicy())
+            {
+                if (gate.Interactive) Prompt($"Updates for {app.Name} are managed by your administrator.", app.Name);
+                return;
+            }
             // Installed somewhere we can't write (e.g. Program Files on a managed PC): an update can only
             // fail, so don't offer one. IT updates this copy by redeploying the zip.
             var folder = Path.GetDirectoryName(Environment.ProcessPath);
             if (!CanWriteTo(folder))
             {
-                if (interactive) Prompt($"Updates are turned off because {app.Name} can't write to its folder:\n{folder}\n\n" +
+                if (gate.Interactive) Prompt($"Updates are turned off because {app.Name} can't write to its folder:\n{folder}\n\n" +
                     "Your administrator can update it by replacing the files.", app.Name);
                 return;
             }
             manager ??= CreateManager(app, RuntimeInformation.ProcessArchitecture);
-            if (!interactive) await Task.Delay(TimeSpan.FromSeconds(5));
             var available = await manager.CheckForUpdatesAsync();
             if (!available)
             {
-                if (interactive) Prompt("You're on the latest version.", app.Name);
+                if (gate.Interactive) Prompt("You're on the latest version.", app.Name);
                 return;
             }
             if (manager.LatestRelease == null || manager.GetCompatibleReleaseAsset(manager.LatestRelease) == null)
             {
-                if (interactive) Prompt("No compatible OpenCompanion update is available for this PC.", app.Name);
+                if (gate.Interactive) Prompt("No compatible OpenCompanion update is available for this PC.", app.Name);
                 return;
             }
             var tag = manager.LatestRelease?.TagName ?? "a new version";
@@ -112,9 +146,9 @@ static class Updater
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"Update failed: {ex}");
-            if (interactive || installing) Prompt("Couldn't update:\n" + ex.Message, app.Name);
+            if (gate.Interactive || installing) Prompt("Couldn't update:\n" + ex.Message, app.Name);
         }
-        finally { busy = false; }
+        finally { gate.Exit(); }
     }
 
     // An ownerless MessageBox can open on another monitor, behind the TopMost popup, with no taskbar

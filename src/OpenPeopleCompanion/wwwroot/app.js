@@ -538,6 +538,7 @@ $("more").onclick = (e) => {
     "-",
     ["Keep open", () => setKeepOpen(!state.keepOpen), { role: "menuitemcheckbox", "aria-checked": String(state.keepOpen) }],
     "-",
+    ["Check for updates…", () => send({ type: "checkUpdates" })],
     ["About Open People Companion", () => send({ type: "open", url: "https://github.com/shanselman/opencalendarcompanion" })],
   ]);
 };
