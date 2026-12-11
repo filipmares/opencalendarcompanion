@@ -15,14 +15,18 @@ public sealed partial class PopupForm : Form
     const int WM_SYSCOMMAND = 0x0112, SC_MINIMIZE = 0xF020, SC_RESTORE = 0xF120;
     const int WM_MOVING = 0x0216, WM_DPICHANGED = 0x02E0;
     const int PopupWidth = 420, PopupHeight = 720;
+    static readonly TimeSpan IdleSuspendDelay = TimeSpan.FromSeconds(3);
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     readonly WebView2 view = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(0x1F, 0x1F, 0x1F) };
     readonly AppInfo app;
     readonly ShortcutRegistration shortcuts;
     readonly PopupScreenPreference screenPreference = new();
+    readonly System.Windows.Forms.Timer idleSuspendTimer;
+    readonly WebViewSuspension suspension;
     DateTime lastHidden;
     bool restoring;
+    bool themeDirty;
 
     // Handles the app's own web messages (anything the shared host doesn't): (type, message).
     public Func<string, JsonElement, Task>? AppMessage;
@@ -35,6 +39,25 @@ public sealed partial class PopupForm : Form
         shortcuts = new ShortcutRegistration(
             (id, shortcut) => RegisterHotKey(Handle, id, shortcut.Modifiers | 0x4000, (uint)shortcut.Key),
             id => UnregisterHotKey(Handle, id));
+        idleSuspendTimer = new System.Windows.Forms.Timer { Interval = (int)IdleSuspendDelay.TotalMilliseconds };
+        suspension = new WebViewSuspension(
+            visible =>
+            {
+                if (view.IsDisposed) return;
+                view.Visible = visible;
+                if (visible && themeDirty) ApplyThemeToWebView();
+            },
+            () => !view.IsDisposed && view.CoreWebView2 is { IsSuspended: true },
+            async () => !view.IsDisposed && view.CoreWebView2 is { } cw && await cw.TrySuspendAsync(),
+            () => { if (!view.IsDisposed && view.CoreWebView2 is { IsSuspended: true } cw) cw.Resume(); },
+            json => { if (!view.IsDisposed) view.CoreWebView2?.PostWebMessageAsJson(json); },
+            () => { if (!IsDisposed) { idleSuspendTimer.Stop(); idleSuspendTimer.Start(); } },
+            () => idleSuspendTimer.Stop());
+        idleSuspendTimer.Tick += async (_, _) =>
+        {
+            idleSuspendTimer.Stop();
+            await suspension.SuspendNowAsync();
+        };
         Text = app.Name;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = true;
@@ -56,14 +79,21 @@ public sealed partial class PopupForm : Form
     {
         theme = value is "light" or "dark" || app.SeasonalThemes && value is "christmas" or "pride" ? value : "system";
         Settings.SetValue("Theme", theme);
-        if (view.CoreWebView2 is { } cw)
-            cw.Profile.PreferredColorScheme = theme switch
-            {
-                "light" => CoreWebView2PreferredColorScheme.Light,
-                "dark" or "christmas" => CoreWebView2PreferredColorScheme.Dark,
-                _ => CoreWebView2PreferredColorScheme.Auto,
-            };
+        if (suspension.IsSleeping) themeDirty = true;
+        else ApplyThemeToWebView();
         Post(new { type = "theme", theme });
+    }
+
+    void ApplyThemeToWebView()
+    {
+        if (view.CoreWebView2 is not { } cw) return;
+        themeDirty = false;
+        cw.Profile.PreferredColorScheme = theme switch
+        {
+            "light" => CoreWebView2PreferredColorScheme.Light,
+            "dark" or "christmas" => CoreWebView2PreferredColorScheme.Dark,
+            _ => CoreWebView2PreferredColorScheme.Auto,
+        };
     }
 
     // Keep open: a normal window that stays put when you click away and can be dragged by its header.
@@ -171,6 +201,7 @@ public sealed partial class PopupForm : Form
         {
             Post(new { type = "dock", side = dock, autoHide, compact });
             Post(new { type = "theme", theme = Theme });
+            suspension.MarkReady();
         };
         SetTheme(Settings.GetValue("Theme") as string ?? "system");
         cw.Navigate($"https://{app.VirtualHost}/index.html");
@@ -242,6 +273,7 @@ public sealed partial class PopupForm : Form
     {
         if (Docked)
         {
+            if (!Visible) Show();
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             SetCollapsed(false);
             Activate();
@@ -262,6 +294,7 @@ public sealed partial class PopupForm : Form
         restoring = true;
         if (!Visible) Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        suspension.Resume();
         // Land on the target monitor first so DeviceDpi is that monitor's when sizing (as the sidebar does).
         Location = wa.Location;
 
@@ -291,6 +324,7 @@ public sealed partial class PopupForm : Form
         if (!IsOpen) return;
         MinimizePopup();
         lastHidden = DateTime.UtcNow;
+        suspension.MarkHidden();
     }
 
     void MinimizePopup() => PopupWindowHiding.Minimize(Handle, GetForegroundWindow() == Handle);
@@ -309,6 +343,8 @@ public sealed partial class PopupForm : Form
         // Restored by something other than WM_SYSCOMMAND (e.g. Alt+Tab): put it in the right place.
         if (!restoring && !Docked && lastState == FormWindowState.Minimized && WindowState == FormWindowState.Normal)
             BeginInvoke(ShowPopupFromLauncher);
+        else if (!Docked && WindowState == FormWindowState.Minimized)
+            suspension.MarkHidden();
         lastState = WindowState;
     }
 
@@ -322,7 +358,7 @@ public sealed partial class PopupForm : Form
 
     public void Post(object message)
     {
-        if (view.CoreWebView2 != null) view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message, Json));
+        if (view.CoreWebView2 != null) suspension.PostOrQueue(JsonSerializer.Serialize(message, Json));
     }
 
     public static string Str(JsonElement m, string name) =>
@@ -353,7 +389,12 @@ public sealed partial class PopupForm : Form
                 if (!IsDisposed && IsHandleCreated) BeginInvoke(() => _ = Updater.CheckAsync(app, interactive: true));
                 break;
             default:
-                if (AppMessage != null) await AppMessage(type, m.Clone());
+                if (AppMessage != null)
+                {
+                    suspension.BeginWork();
+                    try { await AppMessage(type, m.Clone()); }
+                    finally { suspension.EndWork(); }
+                }
                 break;
         }
     }
@@ -409,8 +450,20 @@ public sealed partial class PopupForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        suspension.Dispose();
         shortcuts.Dispose();
         base.OnFormClosed(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            suspension.Dispose();
+            idleSuspendTimer.Dispose();
+            hover.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
