@@ -286,3 +286,26 @@ body.dock-top > * { min-width: 0; }
 .timeline .lanes { position: absolute; left: 0; right: 0; top: 24px; bottom: 4px; }
 .timeline .now-line { top: 0; bottom: 0; left: 0; right: auto; width: 2px; height: auto; }
 .timeline .now-line::before { left: -4px; top: 0; }
+
+/* ---------- compact top bar: a single row with the date, Today and the timeline ---------- */
+body.dock-top.top-mini {
+  grid-template-columns: auto auto 28px 28px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "title toolbar dock more main"; column-gap: 2px;
+}
+.top-mini .title { padding: 0 0 0 12px; align-self: center; }
+.top-mini #dock, .top-mini #more { margin: 0; width: 28px; height: 28px; }
+.top-mini #more { margin-right: 6px; }
+.top-mini .search, .top-mini .week, .top-mini .week-number, .top-mini .up-next, .top-mini .all-day,
+.top-mini #viewBtn, .top-mini #newEvent { display: none; }
+.top-mini .toolbar { padding: 0 2px 0 6px; align-self: center; }
+.top-mini .date-heading { font-size: 14px; white-space: nowrap; }
+.top-mini .toolbar .btn { height: 28px; padding: 0 10px; }
+.top-mini main { grid-row: 1; }
+.top-mini .timeline .hour-label { top: 0; font-size: 10px; }
+.top-mini .timeline .lanes { top: 14px; bottom: 2px; }
+.top-mini .status { bottom: 50%; transform: translateY(50%); padding-block: 2px; }
+.top-mini .timeline .event { font-size: 12px; }
+.top-mini .timeline .event.sliver { padding: 0; }
+.top-mini .timeline .event.sliver > * { display: none; }
+.top-mini .timeline .event .join { height: 22px; }
+.top-mini .timeline .event .join svg { width: 15px; height: 15px; }

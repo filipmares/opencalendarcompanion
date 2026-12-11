@@ -116,6 +116,7 @@ sealed class TrayContext : ApplicationContext
         Add("Left", p => p.DockSide == "left", p => p.SetDock("left", p.DockAutoHide));
         Add("Right", p => p.DockSide == "right", p => p.SetDock("right", p.DockAutoHide));
         if (app.CanDockTop) Add("Top", p => p.DockSide == "top", p => p.SetDock("top", p.DockAutoHide));
+        if (app.CanDockTop) Add("Compact top bar", p => p.DockCompact, p => p.SetDockCompact(!p.DockCompact));
         Add("Auto-hide", p => p.DockAutoHide, p => p.SetDock(p.DockSide == "" ? "right" : p.DockSide, !p.DockAutoHide));
         Add("Undock", _ => false, p => p.SetDock("", p.DockAutoHide));
         return dock;

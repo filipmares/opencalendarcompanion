@@ -168,7 +168,7 @@ public sealed partial class PopupForm : Form
         cw.NewWindowRequested += (_, e) => { e.Handled = true; OpenUrl(e.Uri); };
         cw.NavigationCompleted += (_, _) =>
         {
-            Post(new { type = "dock", side = dock, autoHide });
+            Post(new { type = "dock", side = dock, autoHide, compact });
             Post(new { type = "theme", theme = Theme });
         };
         SetTheme(Settings.GetValue("Theme") as string ?? "system");
@@ -340,6 +340,8 @@ public sealed partial class PopupForm : Form
             case "mail": OpenUrl(MailtoUrl(Str(m, "to"), Str(m, "subject"))); break;
             case "hide": HidePopup(); break;
             case "dock": SetDock(Str(m, "side"), m.TryGetProperty("autoHide", out var a) && a.GetBoolean()); break;
+            case "dockCompact": SetDockCompact(m.TryGetProperty("on", out var c) && c.ValueKind == JsonValueKind.True); break;
+            case "peek": PeekDock(m.TryGetProperty("on", out var p) && p.ValueKind == JsonValueKind.True); break;
             case "theme": SetTheme(Str(m, "theme")); break;
             case "keepOpen": SetKeepOpen(m.TryGetProperty("on", out var on) && on.ValueKind == JsonValueKind.True); break;
             case "drag": BeginDrag(); break;

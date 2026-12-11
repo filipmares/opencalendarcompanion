@@ -48,7 +48,7 @@ IT admins can turn off update checks by setting the `DisableUpdateCheck` DWORD t
 - **Private, personal, and confidential events** show a lock icon, and the tooltip names the Outlook sensitivity.
 - **Right-click an event** to join it, copy the meeting link, open it in Outlook or Teams, or email the organizer.
 - **Dock as a sidebar** on the left or right edge, always visible or auto-hidden. Drag the inner edge to resize.
-- **Dock to the top** of the screen as a horizontal bar: the controls sit on the left and the day runs left to right, with overlapping meetings stacked. Scroll with the mouse wheel; drag the bottom edge to resize.
+- **Dock to the top** of the screen as a horizontal bar: the controls sit on the left and the day runs left to right, with overlapping meetings stacked. Scroll with the mouse wheel; drag the bottom edge to resize. Turn on **Compact top bar** (in the ••• menu or the tray's dock menu) to shrink it to a single 48 px row; the menu, date picker and right-click actions briefly expand it and it folds back when the mouse leaves.
 - Follows the Windows light or dark theme, or pick **Light** or **Dark** from the tray's Theme menu (or the ••• menu in the calendar). Options to start with Windows (quietly, in the background) and to switch accounts.
 - Closing its taskbar window, or **Exit** from the tray menu, quits the app.
 

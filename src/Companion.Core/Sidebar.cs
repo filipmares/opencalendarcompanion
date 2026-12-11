@@ -13,15 +13,19 @@ public sealed partial class PopupForm
 
     readonly System.Windows.Forms.Timer hover = new() { Interval = 100 };
     string dock = "";
-    bool autoHide, registered, collapsed, resizing, positioning;
+    bool autoHide, registered, collapsed, resizing, positioning, compact;
     int dockWidth = 420, dockHeight = 220;
+    // The compact top bar is one row; it can "peek" open to the full height over other windows without reserving it.
+    const int CompactHeight = 48, PeekMinHeight = 440;
     DateTime? pendingSince;
     Rectangle dockBounds;
 
     public string DockSide => dock;
     public bool DockAutoHide => autoHide;
+    public bool DockCompact => compact;
     bool Docked => dock != "";
     bool AtTop => dock == "top";
+    bool CompactTop => AtTop && compact;
     RegistryKey Settings => Registry.CurrentUser.CreateSubKey($@"Software\{app.Id}");
 
     void LoadDock()
@@ -31,6 +35,7 @@ public sealed partial class PopupForm
         if (key.GetValue("DockWidth") is int width) dockWidth = width;
         if (key.GetValue("DockHeight") is int height) dockHeight = height;
         autoHide = key.GetValue("DockAutoHide") is 1;
+        compact = key.GetValue("DockCompact") is 1;
         if (key.GetValue("Dock") is string side && (side is "left" or "right" || (side == "top" && app.CanDockTop))) SetDock(side, autoHide);
     }
 
@@ -41,6 +46,29 @@ public sealed partial class PopupForm
         key.SetValue("DockAutoHide", autoHide ? 1 : 0);
         key.SetValue("DockWidth", dockWidth);
         key.SetValue("DockHeight", dockHeight);
+        key.SetValue("DockCompact", compact ? 1 : 0);
+    }
+
+    public void SetDockCompact(bool on)
+    {
+        compact = on;
+        SaveDock();
+        if (registered && AtTop)
+        {
+            Cursor = compact ? Cursors.Default : Cursors.SizeNS;
+            Reposition();
+        }
+        Post(new { type = "dock", side = dock, autoHide, compact });
+    }
+
+    // Temporarily shows the compact top bar at its full height, over other windows, for menus and pickers.
+    public void PeekDock(bool on)
+    {
+        if (!registered || !CompactTop || dockBounds.IsEmpty) return;
+        positioning = true;
+        // Peek tall enough for the menu and month picker even if the full bar was sized short.
+        try { Bounds = on ? dockBounds with { Height = (int)(Math.Max(dockHeight, PeekMinHeight) * DeviceDpi / 96.0) } : dockBounds; }
+        finally { positioning = false; }
     }
 
     public void SetDock(string side, bool autoHide)
@@ -59,7 +87,7 @@ public sealed partial class PopupForm
             BackColor = Color.FromArgb(0x1F, 0x1F, 0x1F);
             SetCollapsed(false);
             SaveDock();
-            Post(new { type = "dock", side, autoHide });
+            Post(new { type = "dock", side, autoHide, compact });
             ShowPopup();
             return;
         }
@@ -76,21 +104,21 @@ public sealed partial class PopupForm
         if (autoHide && (EdgeSharedWithAnotherScreen() || AppBar(ABM_SETAUTOHIDEBAREX, 1) == 0)) this.autoHide = false;
         var grip = (int)(4 * DeviceDpi / 96.0);
         Padding = side switch { "left" => new Padding(0, 0, grip, 0), "top" => new Padding(0, 0, 0, grip), _ => new Padding(grip, 0, 0, 0) };
-        Cursor = AtTop ? Cursors.SizeNS : Cursors.SizeWE;
+        Cursor = CompactTop ? Cursors.Default : AtTop ? Cursors.SizeNS : Cursors.SizeWE;
         var light = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 0) is 1;
         BackColor = light ? Color.FromArgb(0xD1, 0xD1, 0xD1) : Color.FromArgb(0x3F, 0x3F, 0x3F);
         Reposition();
         SetCollapsed(false);
         if (this.autoHide) hover.Start();
         SaveDock();
-        Post(new { type = "dock", side, autoHide = this.autoHide });
+        Post(new { type = "dock", side, autoHide = this.autoHide, compact });
     }
 
     void Reposition()
     {
         var screen = Screen.FromHandle(Handle);
         var w = (int)(dockWidth * DeviceDpi / 96.0);
-        var height = (int)(dockHeight * DeviceDpi / 96.0);
+        var height = (int)((CompactTop ? CompactHeight : dockHeight) * DeviceDpi / 96.0);
         var d = Bar();
         d.rc = AtTop
             ? new RECT { L = screen.Bounds.Left, T = screen.Bounds.Top, R = screen.Bounds.Right, B = screen.Bounds.Bottom }
@@ -157,7 +185,7 @@ public sealed partial class PopupForm
         }
         if (m.Msg == 0x0006) AppBar(ABM_ACTIVATE);
         if (m.Msg == 0x0047 && !resizing && !positioning) AppBar(ABM_WINDOWPOSCHANGED);
-        if (m.Msg == 0x0201) { resizing = true; Capture = true; return true; }
+        if (m.Msg == 0x0201) { if (CompactTop) return true; resizing = true; Capture = true; return true; }
         if (resizing && m.Msg == 0x0200)
         {
             var scale = DeviceDpi / 96.0;

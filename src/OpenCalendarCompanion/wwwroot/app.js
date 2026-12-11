@@ -40,14 +40,15 @@ if (host) {
       refresh(true);
       state.lastTick = Date.now();
     } else if (m.type === "dock") {
-      const wasTop = state.dock.side === "top";
-      state.dock = { side: m.side || "", autoHide: m.autoHide === true };
+      const wasTop = state.dock.side === "top", wasMini = state.mini;
+      state.dock = { side: m.side || "", autoHide: m.autoHide === true, compact: m.compact === true };
       document.body?.classList.toggle("dock-top", state.dock.side === "top");
+      updateMini();
       $("dock").setAttribute("aria-pressed", String(!!state.dock.side));
       const label = state.dock.side ? "Undock" : "Dock as sidebar";
       $("dock").title = label;
       $("dock").setAttribute("aria-label", label);
-      if (wasTop !== (state.dock.side === "top")) render(true);
+      if (wasTop !== (state.dock.side === "top") || wasMini !== state.mini) render(true);
     } else if (m.type === "theme") {
       state.theme = m.theme;
     } else if (m.type === "teamsAvailable") {
@@ -177,7 +178,8 @@ const state = {
   query: "",
   search: null,         // { events, loadedAt }
   lastShown: Date.now(),
-  dock: { side: "", autoHide: false }, // sidebar mode, set by the host
+  dock: { side: "", autoHide: false, compact: false }, // sidebar mode, set by the host
+  mini: false, // the compact one-row top bar is showing (not peeking open)
 };
 
 function parseEvent(e) {
@@ -312,7 +314,7 @@ function render(scroll) {
   renderHeader();
   renderWeek();
   if (state.query) renderSearch();
-  else if (state.view === "agenda") renderAgenda(scroll);
+  else if (state.view === "agenda" && !state.mini) renderAgenda(scroll);
   else renderDay(scroll);
   renderUpNext();
 }
@@ -496,7 +498,7 @@ function renderTimeline(day, timed, wallMin, scroll) {
   }).sort((a, b) => a.s - b.s || b.e - a.e);
   layoutColumns(items);
 
-  const laneArea = Math.max(24, (scroller.clientHeight || 160) - 30);
+  const laneArea = Math.max(24, (scroller.clientHeight || 160) - (state.mini ? 16 : 30));
   for (const it of items) {
     const ev = it.ev, extra = details(ev);
     const height = laneArea * it.span / it.cols - 2;
@@ -506,6 +508,7 @@ function renderTimeline(day, timed, wallMin, scroll) {
     if (height < 40) {
       cls.push("compact");
       if (height < 26) cls.push("tiny");
+      if (height < 14) cls.push("sliver");
       body = [h("span", { class: "line first" }, h("span", { class: "t" }, ev.subject), extra.length ? " " + extra.join(" ") : "")];
     } else {
       body = [h("span", { class: (height >= 70 ? "wrap" : "line") + " t first" }, ev.subject),
@@ -518,13 +521,17 @@ function renderTimeline(day, timed, wallMin, scroll) {
       body.push(joinButton(ev, iconOnly));
     }
     if (ev.isRecurring && height >= 56 && width > 80) body.push(icon("recur", "recur"));
-    lanes.append(attachTooltip(h("div", {
+    const el = h("div", {
       class: cls.join(" "), tabindex: 0, role: "button", "aria-label": `${ev.subject}, ${fmtTime.format(ev.s)} to ${fmtTime.format(ev.e)}`,
       style: { ...colorVars(ev), left: it.s / 60 * hourPx + 1 + "px", width: width + "px",
         top: `calc(${it.col / it.cols * 100}% + 1px)`, height: `calc(${it.span / it.cols * 100}% - 2px)` },
       onclick: () => openEvent(ev), oncontextmenu: (e) => eventMenu(e, ev),
       onkeydown: (e) => { if (e.key === "Enter") openEvent(ev); },
-    }, body), ev));
+    }, body);
+    // The compact bar is too short for the custom tooltip; a native one can draw below the window.
+    if (state.mini) el.title = [ev.subject, `${fmtTime.format(ev.s)} – ${fmtTime.format(ev.e)}`, ...extra].join("\n");
+    else attachTooltip(el, ev);
+    lanes.append(el);
   }
 
   const now = new Date();
@@ -871,6 +878,7 @@ function hideMenu() { $("menu").hidden = true; }
 
 function eventMenu(e, ev) {
   e.preventDefault();
+  if (needsPeek()) { const { clientX, clientY } = e; peek(() => eventMenu({ preventDefault() {}, clientX, clientY }, ev)); return; }
   showMenu(e.clientX, e.clientY, [
     ev.joinUrl && ["Join", canJoin(ev) ? () => join(ev) : null],
     ev.joinUrl && ["Copy meeting link", canJoin(ev) ? () => {
@@ -888,12 +896,51 @@ $("prevWeek").onclick = () => select(addDays(state.selected, -7));
 $("nextWeek").onclick = () => select(addDays(state.selected, 7));
 $("newEvent").onclick = () => send({ type: "newEvent", opener: eventOpener() });
 const setDock = (side, autoHide = state.dock.autoHide) => send({ type: "dock", side, autoHide });
+
+// Compact top bar: one row while collapsed. Menus and the month picker need room, so the host briefly
+// "peeks" the bar open over other windows and it folds back when the mouse leaves.
+function updateMini() {
+  state.mini = state.dock.side === "top" && state.dock.compact && innerHeight < 100;
+  document.body?.classList.toggle("top-mini", state.mini);
+}
+let unpeekTimer;
+const needsPeek = () => state.mini && !state.peekFailed;
+function peek(then) {
+  clearTimeout(unpeekTimer);
+  state.peeking = true;
+  send({ type: "peek", on: true });
+  const started = Date.now();
+  const wait = () => {
+    if (!state.mini) then();
+    else if (Date.now() - started < 1000) setTimeout(wait, 30);
+    else {
+      // The bar couldn't expand (e.g. the host refused); open it anyway rather than silently doing nothing.
+      state.peekFailed = true;
+      try { then(); } finally { state.peekFailed = false; }
+    }
+  };
+  wait();
+}
+function unpeekSoon() {
+  if (!state.peeking) return;
+  clearTimeout(unpeekTimer);
+  unpeekTimer = setTimeout(() => {
+    state.peeking = false;
+    hideMenu();
+    hideTooltip();
+    if (!$("monthPicker").hidden) $("dateHeading").click();
+    send({ type: "peek", on: false });
+  }, 600);
+}
+document.documentElement.addEventListener("mouseleave", unpeekSoon);
+document.documentElement.addEventListener("mouseenter", () => clearTimeout(unpeekTimer));
 $("dock").onclick = () => setDock(state.dock.side ? "" : "right");
 // Drag the header (not its buttons) to move the window; moving an undocked popup turns on Keep open.
 $("top").addEventListener("mousedown", (e) => {
   if (e.button === 0 && !e.target.closest("button")) send({ type: "drag" });
 });
 $("dateHeading").onclick = () => {
+  if (needsPeek()) { peek(() => $("dateHeading").click()); return; }
   const el = $("monthPicker"), open = el.hidden;
   if (open) { pickerMonth = new Date(state.selected.getFullYear(), state.selected.getMonth(), 1); renderPicker(); }
   el.hidden = !open;
@@ -906,6 +953,7 @@ $("viewBtn").onclick = (e) => {
   showMenu(r.left, r.bottom + 4, [["Day", () => setView("day")], ["Agenda", () => setView("agenda")]]);
 };
 $("more").onclick = (e) => {
+  if (needsPeek()) { peek(() => $("more").click()); return; }
   if (!$("menu").hidden) { hideMenu(); return; }
   const r = e.currentTarget.getBoundingClientRect();
   showMenu(r.right - 220, r.bottom + 4, [
@@ -915,6 +963,8 @@ $("more").onclick = (e) => {
     ["Dock left", () => setDock("left"), { role: "menuitemradio", "aria-checked": String(state.dock.side === "left") }],
     ["Dock right", () => setDock("right"), { role: "menuitemradio", "aria-checked": String(state.dock.side === "right") }],
     ["Dock top", () => setDock("top"), { role: "menuitemradio", "aria-checked": String(state.dock.side === "top") }],
+    state.dock.side === "top" && ["Compact top bar", () => send({ type: "dockCompact", on: !state.dock.compact }),
+      { role: "menuitemcheckbox", "aria-checked": String(state.dock.compact) }],
     ["Auto-hide", () => setDock(state.dock.side || "right", !state.dock.autoHide),
       { role: "menuitemcheckbox", "aria-checked": String(state.dock.autoHide) }],
     state.dock.side && ["Undock", () => setDock("")],
@@ -976,9 +1026,9 @@ document.addEventListener("keydown", (e) => {
   else if (e.ctrlKey && e.key.toLowerCase() === "f") { e.preventDefault(); $("search").focus(); }
 });
 $("scroller").addEventListener("scroll", hideTooltip, { passive: true });
-addEventListener("blur", () => { hideTooltip(); hideMenu(); });
+addEventListener("blur", () => { hideTooltip(); hideMenu(); unpeekSoon(); });
 dark.addEventListener("change", () => render());
-addEventListener("resize", () => render());
+addEventListener("resize", () => { updateMini(); render(); });
 
 setInterval(() => {
   const now = Date.now(), delayed = now - state.lastTick >= 90000;
