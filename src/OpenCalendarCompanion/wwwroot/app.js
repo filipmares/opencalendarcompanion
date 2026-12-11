@@ -40,11 +40,14 @@ if (host) {
       refresh(true);
       state.lastTick = Date.now();
     } else if (m.type === "dock") {
+      const wasTop = state.dock.side === "top";
       state.dock = { side: m.side || "", autoHide: m.autoHide === true };
+      document.body?.classList.toggle("dock-top", state.dock.side === "top");
       $("dock").setAttribute("aria-pressed", String(!!state.dock.side));
       const label = state.dock.side ? "Undock" : "Dock as sidebar";
       $("dock").title = label;
       $("dock").setAttribute("aria-label", label);
+      if (wasTop !== (state.dock.side === "top")) render(true);
     } else if (m.type === "theme") {
       state.theme = m.theme;
     } else if (m.type === "teamsAvailable") {
@@ -393,15 +396,17 @@ function renderDay(scroll) {
       onkeydown: (e) => { if (e.key === "Enter") openEvent(ev); } },
       h("span", { class: "line" }, h("span", { class: "t" }, sensitivityIcon(ev), ev.subject))), ev)));
 
+  const dayStart = startOfDay(day).getTime(), dayEnd = addDays(startOfDay(day), 1).getTime();
+  // Wall-clock minutes, so the 24 fixed hour rows stay correct on DST transition days.
+  const wallMin = (d) => d <= dayStart ? 0 : d >= dayEnd ? 1440 : d.getHours() * 60 + d.getMinutes();
+  if (state.dock.side === "top") { renderTimeline(day, timed, wallMin, scroll); return; }
+
   const grid = h("div", { class: "grid" });
   for (let hr = 0; hr < 24; hr++) {
     grid.append(h("div", { class: "hour", style: { top: hr * hourPx + "px" } },
       hr ? h("span", { class: "hour-label" }, fmtHour.format(new Date(2000, 0, 1, hr))) : null));
   }
 
-  const dayStart = startOfDay(day).getTime(), dayEnd = addDays(startOfDay(day), 1).getTime();
-  // Wall-clock minutes, so the 24 fixed hour rows stay correct on DST transition days.
-  const wallMin = (d) => d <= dayStart ? 0 : d >= dayEnd ? 1440 : d.getHours() * 60 + d.getMinutes();
   const minMinutes = 22 / hourPx * 60;
   const items = timed.map((ev) => {
     const s = wallMin(ev.s), e = wallMin(ev.e);
@@ -451,20 +456,83 @@ function renderDay(scroll) {
   const prevScroll = scroller.scrollTop;
   scroller.replaceChildren(grid);
   if (scroll) {
-    const first = items.length ? items[0].s / 60 : 8;
-    const demoHour = demo && new URLSearchParams(location.search).get("hour");
-    let target = Math.min(first, 8);
-    if (sameDay(now, day)) {
-      // Keep "now" near the top, but never open on an empty evening: show the last meetings instead.
-      const nowH = now.getHours() + now.getMinutes() / 60 - 1;
-      const lastStart = items.length ? Math.max(...items.map((it) => it.s)) / 60 - 0.5 : nowH;
-      target = Math.min(nowH, Math.max(lastStart, first - 0.25));
-    }
-    if (demoHour) target = +demoHour;
-    scroller.scrollTop = Math.max(0, target) * hourPx;
+    scroller.scrollTop = Math.max(0, initialHour(items, day)) * hourPx;
   } else {
     scroller.scrollTop = prevScroll;
   }
+}
+
+// The hour to scroll to when a day opens.
+function initialHour(items, day) {
+  const now = new Date();
+  const first = items.length ? items[0].s / 60 : 8;
+  const demoHour = demo && new URLSearchParams(location.search).get("hour");
+  let target = Math.min(first, 8);
+  if (sameDay(now, day)) {
+    // Keep "now" near the start, but never open on an empty evening: show the last meetings instead.
+    const nowH = now.getHours() + now.getMinutes() / 60 - 1;
+    const lastStart = items.length ? Math.max(...items.map((it) => it.s)) / 60 - 0.5 : nowH;
+    target = Math.min(nowH, Math.max(lastStart, first - 0.25));
+  }
+  return demoHour ? +demoHour : target;
+}
+
+// Day view docked to the top of the screen: hours run left to right and overlapping events stack in lanes.
+function renderTimeline(day, timed, wallMin, scroll) {
+  const hourPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--hour-w")) || 120;
+  const scroller = $("scroller");
+  const grid = h("div", { class: "grid timeline" });
+  for (let hr = 0; hr < 24; hr++) {
+    grid.append(h("div", { class: "hour", style: { left: hr * hourPx + "px" } },
+      h("span", { class: "hour-label" }, fmtHour.format(new Date(2000, 0, 1, hr)))));
+  }
+  const lanes = h("div", { class: "lanes" });
+  grid.append(lanes);
+
+  const minMinutes = 36 / hourPx * 60;
+  const items = timed.map((ev) => {
+    const s = wallMin(ev.s), e = wallMin(ev.e);
+    return { ev, s, e: Math.max(e, s + minMinutes) };
+  }).sort((a, b) => a.s - b.s || b.e - a.e);
+  layoutColumns(items);
+
+  const laneArea = Math.max(24, (scroller.clientHeight || 160) - 30);
+  for (const it of items) {
+    const ev = it.ev, extra = details(ev);
+    const height = laneArea * it.span / it.cols - 2;
+    const width = Math.max(20, (it.e - it.s) / 60 * hourPx - 2);
+    const cls = ["event", ...statusClasses(ev)];
+    let body;
+    if (height < 40) {
+      cls.push("compact");
+      if (height < 26) cls.push("tiny");
+      body = [h("span", { class: "line first" }, h("span", { class: "t" }, ev.subject), extra.length ? " " + extra.join(" ") : "")];
+    } else {
+      body = [h("span", { class: (height >= 70 ? "wrap" : "line") + " t first" }, ev.subject),
+        extra.length ? h("span", { class: "line sub" }, extra.join(" · ")) : null];
+    }
+    if (ev.joinUrl && height >= 18 && width >= 60) {
+      const iconOnly = width < 200;
+      cls.push("has-join");
+      if (iconOnly) body[0].classList.add("icon-pad");
+      body.push(joinButton(ev, iconOnly));
+    }
+    if (ev.isRecurring && height >= 56 && width > 80) body.push(icon("recur", "recur"));
+    lanes.append(attachTooltip(h("div", {
+      class: cls.join(" "), tabindex: 0, role: "button", "aria-label": `${ev.subject}, ${fmtTime.format(ev.s)} to ${fmtTime.format(ev.e)}`,
+      style: { ...colorVars(ev), left: it.s / 60 * hourPx + 1 + "px", width: width + "px",
+        top: `calc(${it.col / it.cols * 100}% + 1px)`, height: `calc(${it.span / it.cols * 100}% - 2px)` },
+      onclick: () => openEvent(ev), oncontextmenu: (e) => eventMenu(e, ev),
+      onkeydown: (e) => { if (e.key === "Enter") openEvent(ev); },
+    }, body), ev));
+  }
+
+  const now = new Date();
+  if (sameDay(now, day)) grid.append(h("div", { class: "now-line", style: { left: wallMin(now) / 60 * hourPx + "px" } }));
+
+  const prevScroll = scroller.scrollLeft;
+  scroller.replaceChildren(grid);
+  scroller.scrollLeft = scroll ? Math.max(0, initialHour(items, day)) * hourPx : prevScroll;
 }
 
 // Packs overlapping events into columns; each event then widens to the right while there's room.
@@ -844,6 +912,7 @@ $("more").onclick = (e) => {
     "-",
     ["Dock left", () => setDock("left"), { role: "menuitemradio", "aria-checked": String(state.dock.side === "left") }],
     ["Dock right", () => setDock("right"), { role: "menuitemradio", "aria-checked": String(state.dock.side === "right") }],
+    ["Dock top", () => setDock("top"), { role: "menuitemradio", "aria-checked": String(state.dock.side === "top") }],
     ["Auto-hide", () => setDock(state.dock.side || "right", !state.dock.autoHide),
       { role: "menuitemcheckbox", "aria-checked": String(state.dock.autoHide) }],
     state.dock.side && ["Undock", () => setDock("")],
@@ -877,6 +946,12 @@ $("more").onclick = (e) => {
 };
 
 let searchTimer;
+// The top-docked timeline scrolls sideways; let a normal mouse wheel do that.
+$("scroller").addEventListener("wheel", (e) => {
+  if (!e.currentTarget.querySelector(".timeline") || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  e.preventDefault();
+  e.currentTarget.scrollLeft += e.deltaY;
+}, { passive: false });
 $("search").addEventListener("input", (e) => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => { state.query = e.target.value.trim(); render(true); }, 150);

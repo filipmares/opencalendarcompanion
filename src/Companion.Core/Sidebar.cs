@@ -3,9 +3,9 @@ using Microsoft.Win32;
 
 namespace Companion;
 
-// Sidebar mode: the popup docks to the left or right edge of the screen as a Windows appbar.
-// "Always visible" reserves screen space like the taskbar; auto-hide shows it when the mouse
-// rests on the screen edge. Drag the inner edge to change the width.
+// Sidebar mode: the popup docks to the left or right edge (or, if the app supports it, the top) of the
+// screen as a Windows appbar. "Always visible" reserves screen space like the taskbar; auto-hide shows it
+// when the mouse rests on the screen edge. Drag the inner edge to change the width (height when at the top).
 public sealed partial class PopupForm
 {
     const int ABM_NEW = 0, ABM_REMOVE = 1, ABM_QUERYPOS = 2, ABM_SETPOS = 3, ABM_ACTIVATE = 6, ABM_WINDOWPOSCHANGED = 9, ABM_SETAUTOHIDEBAREX = 0x0C;
@@ -14,13 +14,14 @@ public sealed partial class PopupForm
     readonly System.Windows.Forms.Timer hover = new() { Interval = 100 };
     string dock = "";
     bool autoHide, registered, collapsed, resizing, positioning;
-    int dockWidth = 420;
+    int dockWidth = 420, dockHeight = 220;
     DateTime? pendingSince;
     Rectangle dockBounds;
 
     public string DockSide => dock;
     public bool DockAutoHide => autoHide;
     bool Docked => dock != "";
+    bool AtTop => dock == "top";
     RegistryKey Settings => Registry.CurrentUser.CreateSubKey($@"Software\{app.Id}");
 
     void LoadDock()
@@ -28,8 +29,9 @@ public sealed partial class PopupForm
         hover.Tick += (_, _) => OnHover();
         using var key = Settings;
         if (key.GetValue("DockWidth") is int width) dockWidth = width;
+        if (key.GetValue("DockHeight") is int height) dockHeight = height;
         autoHide = key.GetValue("DockAutoHide") is 1;
-        if (key.GetValue("Dock") is string side and ("left" or "right")) SetDock(side, autoHide);
+        if (key.GetValue("Dock") is string side && (side is "left" or "right" || (side == "top" && app.CanDockTop))) SetDock(side, autoHide);
     }
 
     void SaveDock()
@@ -38,10 +40,12 @@ public sealed partial class PopupForm
         key.SetValue("Dock", dock);
         key.SetValue("DockAutoHide", autoHide ? 1 : 0);
         key.SetValue("DockWidth", dockWidth);
+        key.SetValue("DockHeight", dockHeight);
     }
 
     public void SetDock(string side, bool autoHide)
     {
+        if (side is not ("left" or "right" or "top") || (side == "top" && !app.CanDockTop)) side = "";
         Unregister();
         hover.Stop();
         (dock, this.autoHide) = (side, autoHide);
@@ -71,8 +75,8 @@ public sealed partial class PopupForm
         // The cursor slides past an edge shared with another monitor, so auto-hide could never be revealed there.
         if (autoHide && (EdgeSharedWithAnotherScreen() || AppBar(ABM_SETAUTOHIDEBAREX, 1) == 0)) this.autoHide = false;
         var grip = (int)(4 * DeviceDpi / 96.0);
-        Padding = side == "left" ? new Padding(0, 0, grip, 0) : new Padding(grip, 0, 0, 0);
-        Cursor = Cursors.SizeWE;
+        Padding = side switch { "left" => new Padding(0, 0, grip, 0), "top" => new Padding(0, 0, 0, grip), _ => new Padding(grip, 0, 0, 0) };
+        Cursor = AtTop ? Cursors.SizeNS : Cursors.SizeWE;
         var light = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 0) is 1;
         BackColor = light ? Color.FromArgb(0xD1, 0xD1, 0xD1) : Color.FromArgb(0x3F, 0x3F, 0x3F);
         Reposition();
@@ -86,10 +90,14 @@ public sealed partial class PopupForm
     {
         var screen = Screen.FromHandle(Handle);
         var w = (int)(dockWidth * DeviceDpi / 96.0);
+        var height = (int)(dockHeight * DeviceDpi / 96.0);
         var d = Bar();
-        d.rc = new RECT { L = screen.Bounds.Left, T = screen.WorkingArea.Top, R = screen.Bounds.Right, B = screen.WorkingArea.Bottom };
+        d.rc = AtTop
+            ? new RECT { L = screen.Bounds.Left, T = screen.Bounds.Top, R = screen.Bounds.Right, B = screen.Bounds.Bottom }
+            : new RECT { L = screen.Bounds.Left, T = screen.WorkingArea.Top, R = screen.Bounds.Right, B = screen.WorkingArea.Bottom };
         if (!autoHide) SHAppBarMessage(ABM_QUERYPOS, ref d);
-        if (dock == "left") d.rc.R = d.rc.L + w; else d.rc.L = d.rc.R - w;
+        if (AtTop) d.rc.B = d.rc.T + height;
+        else if (dock == "left") d.rc.R = d.rc.L + w; else d.rc.L = d.rc.R - w;
         if (!autoHide) SHAppBarMessage(ABM_SETPOS, ref d);
         dockBounds = Rectangle.FromLTRB(d.rc.L, d.rc.T, d.rc.R, d.rc.B);
         positioning = true;
@@ -102,7 +110,9 @@ public sealed partial class PopupForm
         var c = Cursor.Position;
         var edge = Screen.FromHandle(Handle).Bounds;
         var toggle = collapsed
-            ? edge.Contains(c) && c.Y >= Top && c.Y < Bottom && (dock == "left" ? c.X == edge.Left : c.X == edge.Right - 1)
+            ? edge.Contains(c) && (AtTop
+                ? c.X >= Left && c.X < Right && c.Y == edge.Top
+                : c.Y >= Top && c.Y < Bottom && (dock == "left" ? c.X == edge.Left : c.X == edge.Right - 1))
             : !Bounds.Contains(c) && ActiveForm != this;
         if (!toggle) pendingSince = null;
         else if ((pendingSince ??= DateTime.UtcNow) < DateTime.UtcNow.AddMilliseconds(-SystemInformation.MouseHoverTime))
@@ -115,6 +125,7 @@ public sealed partial class PopupForm
     bool EdgeSharedWithAnotherScreen()
     {
         var b = Screen.FromHandle(Handle).Bounds;
+        if (AtTop) return Screen.AllScreens.Any(s => s.Bounds.IntersectsWith(new Rectangle(b.Left, b.Top - 1, b.Width, 1)));
         var x = dock == "left" ? b.Left - 1 : b.Right;
         return Screen.AllScreens.Any(s => s.Bounds.IntersectsWith(new Rectangle(x, b.Top, 1, b.Height)));
     }
@@ -150,6 +161,11 @@ public sealed partial class PopupForm
         if (resizing && m.Msg == 0x0200)
         {
             var scale = DeviceDpi / 96.0;
+            if (AtTop)
+            {
+                Bounds = new Rectangle(Left, Top, Width, Math.Clamp(Cursor.Position.Y - Top, (int)(120 * scale), (int)(600 * scale)));
+                return false;
+            }
             var w = Math.Clamp(dock == "left" ? Cursor.Position.X - Left : Right - Cursor.Position.X, (int)(320 * scale), (int)(800 * scale));
             Bounds = dock == "left" ? new Rectangle(Left, Top, w, Height) : new Rectangle(Right - w, Top, w, Height);
         }
@@ -157,7 +173,8 @@ public sealed partial class PopupForm
         if (resizing && m.Msg == 0x0215)
         {
             resizing = false;
-            dockWidth = (int)(Width * 96.0 / DeviceDpi);
+            if (AtTop) dockHeight = (int)(Height * 96.0 / DeviceDpi);
+            else dockWidth = (int)(Width * 96.0 / DeviceDpi);
             SaveDock();
             Reposition();
         }
@@ -183,7 +200,7 @@ public sealed partial class PopupForm
 
     APPBARDATA Bar() => new()
     {
-        cbSize = Marshal.SizeOf<APPBARDATA>(), hWnd = Handle, uCallbackMessage = AppBarMessage, uEdge = dock == "left" ? 0 : 2,
+        cbSize = Marshal.SizeOf<APPBARDATA>(), hWnd = Handle, uCallbackMessage = AppBarMessage, uEdge = dock switch { "left" => 0, "top" => 1, _ => 2 },
     };
 
     const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002;

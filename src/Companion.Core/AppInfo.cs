@@ -18,6 +18,9 @@ public sealed record AppInfo(
     // newer app (e.g. Files) can't strand installs that already have it.
     public static readonly string[] RequiredIds = ["OpenCalendarCompanion", "OpenPeopleCompanion"];
 
+    // The UI has a horizontal layout, so the sidebar can also dock to the top of the screen.
+    public bool CanDockTop { get; init; }
+
     public string DataFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Id);
     public string VirtualHost => "app." + Id.ToLowerInvariant();
 }

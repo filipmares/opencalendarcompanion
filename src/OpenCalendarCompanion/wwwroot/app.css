@@ -235,3 +235,54 @@ main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction
 .tt-time { margin-top: 2px; color: var(--text-2); font-size: 12.5px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .tt-status { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--tt-badge-bg); color: var(--text-2); }
 .tt-meta { margin-top: 4px; color: var(--text-3); font-size: 12px; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 1px; }
+
+/* ---------- docked to the top of the screen: controls on the left, the day runs left to right ---------- */
+:root { --hour-w: 120px; }
+body.dock-top {
+  display: grid; grid-template-columns: auto 236px 32px 32px minmax(0, 1fr);
+  grid-template-rows: auto auto auto auto minmax(0, 1fr); column-gap: 4px;
+  grid-template-areas: "title search dock more main" "toolbar toolbar toolbar toolbar main"
+    "wn wn wn wn main" "week week week week main" "upnext upnext upnext upnext main";
+}
+body.dock-top > * { min-width: 0; }
+.dock-top .top { display: contents; }
+.dock-top .title { grid-area: title; padding: 8px 0 4px 16px; flex: none; }
+.dock-top .title span { display: none; }
+.dock-top #dock { grid-area: dock; align-self: center; margin-top: 4px; }
+.dock-top #more { grid-area: more; align-self: center; margin: 4px 8px 0 0; }
+.dock-top .search { grid-area: search; margin: 8px 0 4px 6px; }
+.dock-top .search input { height: 32px; }
+.dock-top .search svg { top: 7px; }
+.dock-top .toolbar { grid-area: toolbar; padding: 2px 8px 2px 16px; gap: 6px; }
+.dock-top .date-heading { font-size: 15px; }
+.dock-top .week-number { grid-area: wn; padding: 0 16px; }
+.dock-top .week { grid-area: week; border-bottom: 0; padding: 0 4px 4px; }
+.dock-top .day { gap: 1px; padding: 0; }
+.dock-top .day .dow { font-size: 12px; }
+.dock-top .day .num { width: 30px; height: 30px; font-size: 14px; }
+.dock-top .day.today .num { padding-top: 7px; }
+.dock-top .day.today .num::before { top: 2px; font-size: 9px; }
+.dock-top .day .dot { display: none; }
+.dock-top main { grid-area: main; grid-row: 1 / -1; border-left: 1px solid var(--line); }
+.dock-top .month-picker {
+  position: fixed; z-index: 20; left: 8px; top: 84px; width: 340px; max-height: calc(100vh - 92px); overflow-y: auto; margin: 0;
+  border: 1px solid var(--border); box-shadow: var(--tt-shadow);
+}
+.dock-top .mp-grid button { height: 24px; width: 24px; }
+.dock-top .up-next {
+  grid-area: upnext; position: static; transform: none; align-self: start; justify-self: start;
+  margin: 2px 8px 0 16px; max-width: calc(100% - 24px); padding: 4px 12px; box-shadow: none;
+}
+.dock-top .status { left: auto; right: 12px; bottom: 10px; transform: none; max-width: 50vw; }
+.dock-top .toast { left: auto; right: 16px; bottom: 16px; transform: none; }
+.dock-top .all-day { flex-direction: row; flex-wrap: nowrap; overflow-x: auto; padding: 4px 8px; scrollbar-width: none; }
+.dock-top .all-day .event { flex: 0 1 240px; min-width: 120px; min-height: 24px; }
+.dock-top .scroller:has(.timeline) { overflow-x: auto; overflow-y: hidden; }
+
+.timeline { height: 100%; width: calc(var(--hour-w) * 24); margin-left: 0; border-left: 0; }
+.timeline .hour { top: 0; bottom: 0; left: 0; right: auto; width: var(--hour-w); height: auto; border-top: 0; border-left: 1px solid var(--line); }
+.timeline .hour::after { top: 0; bottom: 0; left: 50%; right: auto; border-top: 0; border-left: 1px dashed var(--line); }
+.timeline .hour-label { left: 6px; top: 3px; width: auto; transform: none; font-size: 12px; text-align: left; }
+.timeline .lanes { position: absolute; left: 0; right: 0; top: 24px; bottom: 4px; }
+.timeline .now-line { top: 0; bottom: 0; left: 0; right: auto; width: 2px; height: auto; }
+.timeline .now-line::before { left: -4px; top: 0; }
