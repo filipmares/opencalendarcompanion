@@ -37,7 +37,7 @@ function ui(saved = new Map()) {
       tag, props: props || {}, children: children.flat(),
       append(...items) { this.children.push(...items); },
     }),
-    icon: () => ({}), eventsOn: () => [], refresh: () => {}, send: () => {}, toggleAllDay: () => {}, toggleKeepOpen: () => {}, eventOpener: () => "web", hideTooltip: () => {},
+    icon: () => ({}), eventsOn: () => [], refresh: () => {}, send: () => {}, toggleAllDay: () => {}, toggleFocusTime: () => {}, toggleKeepOpen: () => {}, eventOpener: () => "web", hideTooltip: () => {},
   });
   const run = (code) => vm.runInContext(code, context);
   context.render = () => run("renderWeek()");

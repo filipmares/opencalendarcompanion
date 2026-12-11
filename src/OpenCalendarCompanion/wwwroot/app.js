@@ -159,6 +159,7 @@ const state = {
   keepOpen: localStorage.getItem("keepOpen") === "true",
   theme: "system",
   showAllDay: localStorage.getItem("showAllDay") !== "false",
+  showFocusTime: localStorage.getItem("showFocusTime") !== "false",
   range: null,          // { start, end } currently loaded
   events: [],
   categories: {},
@@ -275,7 +276,12 @@ function toggleWeekNumbers() {
   if (!$("monthPicker").hidden) renderPicker();
 }
 
-function isEventVisible(ev) { return state.showAllDay || !ev.isAllDay; }
+// Viva Insights books focus, break, catch-up and learning time on your own calendar. Their subjects are
+// localized, but the body starts with the (untranslated) product name, so match on that instead.
+function isInsightsBlock(ev) {
+  return !!ev.isOrganizer && !ev.joinUrl && /\bViva Insights\b/.test(String(ev.preview || "").slice(0, 120));
+}
+function isEventVisible(ev) { return (state.showAllDay || !ev.isAllDay) && (state.showFocusTime || !isInsightsBlock(ev)); }
 
 function eventsOn(day, list = state.events) {
   const s = startOfDay(day), e = addDays(s, 1);
@@ -546,7 +552,7 @@ async function renderSearch() {
 function upcoming() {
   const now = new Date();
   return state.events
-    .filter((e) => !e.isAllDay && !e.isCancelled && e.response !== "Declined" && e.showAs !== "Free" && e.e > now && sameDay(e.s, now))
+    .filter((e) => isEventVisible(e) && !e.isAllDay && !e.isCancelled && e.response !== "Declined" && e.showAs !== "Free" && e.e > now && sameDay(e.s, now))
     .sort((a, b) => a.s - b.s)[0];
 }
 
@@ -726,6 +732,18 @@ function toggleAllDay() {
   render();
 }
 
+function toggleFocusTime() {
+  const show = !state.showFocusTime;
+  try {
+    localStorage.setItem("showFocusTime", String(show));
+    state.showFocusTime = show;
+  } catch (err) {
+    console.error(err);
+    toast("Couldn't save focus and break time visibility.");
+  }
+  render();
+}
+
 function toggleCalendar(id) {
   const next = new Set(state.extraCalendars);
   next.has(id) ? next.delete(id) : next.add(id);
@@ -815,6 +833,7 @@ $("more").onclick = (e) => {
     "-",
     ["Keep open", toggleKeepOpen, { role: "menuitemcheckbox", "aria-checked": String(state.keepOpen) }],
     ["Show all-day events", toggleAllDay, { role: "menuitemcheckbox", "aria-checked": String(state.showAllDay) }],
+    ["Show focus and break time", toggleFocusTime, { role: "menuitemcheckbox", "aria-checked": String(state.showFocusTime) }],
     state.calendars.length > 1 && ["Calendars…", () => calendarsMenu(r.right - 220, r.bottom + 4)],
     ["Start week on Sunday", () => setWeekStartsMonday(false),
       { role: "menuitemradio", "aria-checked": String(!state.weekStartsMonday) }],
@@ -897,7 +916,9 @@ function demoData(start) {
       ev(d, [12, 30], [13, 0], "Sync with Morgan", { location: "Microsoft Teams Meeting", organizer: "Morgan Diaz", joinUrl: "https://teams.microsoft.com/l/meetup-join/demo2" }),
       ev(d, [12, 30], [13, 0], "Following up on the roadmap", { organizer: "Sam Rivera", category: "Red", showAs: "Tentative", response: "TentativelyAccepted" }),
       ev(d, [14, 0], [15, 0], "Quarterly planning: customer feedback and roadmap workshop", { organizer: "Jordan Kim", joinUrl: "https://teams.microsoft.com/l/meetup-join/demo3" }),
-      ev(d, [16, 0], [16, 45], "1:1", { location: "Microsoft Teams Meeting", organizer: "Taylor Morgan", joinUrl: "https://teams.microsoft.com/l/meetup-join/demo4", category: "Purple", isRecurring: true }));
+      ev(d, [16, 0], [16, 45], "1:1", { location: "Microsoft Teams Meeting", organizer: "Taylor Morgan", joinUrl: "https://teams.microsoft.com/l/meetup-join/demo4", category: "Purple", isRecurring: true }),
+      ev(d, [8, 0], [9, 0], "Focus time", { isOrganizer: true, preview: "Microsoft Viva Insights scheduled this event according to your plan and work week settings." }),
+      ev(d, [15, 30], [16, 0], "Take a break", { isOrganizer: true, showAs: "Free", preview: "Microsoft Viva Insights scheduled this event according to your plan and work week settings." }));
   }
   events.push({ ...ev(2, [0, 0], [0, 0], "Company holiday", { category: "Orange", showAs: "Free" }), start: at(2, 0, 0), end: at(3, 0, 0), isAllDay: true });
   if (state.extraCalendars.has("demo-personal")) {
