@@ -200,7 +200,13 @@ public sealed partial class PopupForm : Form
         if (IsOpen) { HidePopup(); return; }
         // Clicking the tray icon deactivates (minimizes) us first; don't immediately re-show.
         if ((DateTime.UtcNow - lastHidden).TotalMilliseconds < 300) return;
-        ShowPopup(screenPreference.LauncherAnchor(Cursor.Position));
+        ShowPopupFromTray();
+    }
+
+    public void ShowPopupFromTray()
+    {
+        var cursor = Cursor.Position;
+        ShowPopup(TaskbarPlacement.TrayAnchor(cursor, TaskbarPlacement.BoundsFor(Screen.FromPoint(cursor).Bounds)));
     }
 
     Point? lastAnchor;
@@ -214,7 +220,7 @@ public sealed partial class PopupForm : Form
     public async Task ShowInitialPopupAsync(Point launchPoint)
     {
         var anchor = launchPoint;
-        if (Screen.FromPoint(launchPoint).WorkingArea.Contains(launchPoint) && taskbarButton != null)
+        if (TaskbarPlacement.BoundsFor(Screen.FromPoint(launchPoint).Bounds)?.Contains(launchPoint) != true && taskbarButton != null)
         {
             try { anchor = await taskbarButton.WaitAsync(TimeSpan.FromMilliseconds(250)) ?? launchPoint; }
             catch (TimeoutException) { }
@@ -225,7 +231,7 @@ public sealed partial class PopupForm : Form
     public void ShowPopupFromLauncher()
     {
         var cursor = Cursor.Position;
-        var onTaskbar = !Screen.FromPoint(cursor).WorkingArea.Contains(cursor);
+        var onTaskbar = TaskbarPlacement.BoundsFor(Screen.FromPoint(cursor).Bounds)?.Contains(cursor) == true;
         ShowPopup(screenPreference.LauncherAnchor(cursor, onTaskbar));
     }
 
@@ -248,6 +254,7 @@ public sealed partial class PopupForm : Form
         var screen = keptScreen ?? Screen.FromPoint(screenPreference.Select(anchor, Cursor.Position));
         screenPreference.Remember(screen.Bounds.Location);
         var wa = screen.WorkingArea;
+        var taskbar = TaskbarPlacement.BoundsFor(screen.Bounds);
 
         // Cloak while restoring so the window doesn't flash at its old spot or play the restore animation.
         Cloak(true);
@@ -259,21 +266,13 @@ public sealed partial class PopupForm : Form
 
         var scale = DeviceDpi / 96.0;
         var margin = (int)(12 * scale);
-        var w = (int)(PopupWidth * scale);
-        var h = Math.Min((int)(PopupHeight * scale), wa.Height - margin * 2);
-        var x = wa.Left > screen.Bounds.Left ? wa.Left + margin : wa.Right - w - margin;
-        var y = wa.Top > screen.Bounds.Top ? wa.Top + margin : wa.Bottom - h - margin;
-        if (anchor is { } a && screen.Bounds.Contains(a) && !wa.Contains(a)) lastAnchor = a;
-        // No taskbar click to go by (Start menu, hotkey, tray menu, first open after --background): use the button lookup.
+        if (anchor is { } a && taskbar?.Contains(a) == true) lastAnchor = a;
+        // No taskbar click to go by (Start menu, hotkey, first open after --background): use the button lookup.
         else if (anchor != null || lastAnchor == null)
             lastAnchor = taskbarButton is { IsCompletedSuccessfully: true, Result: { } button } ? button : null;
-        if (lastAnchor is { } p && screen.Bounds.Contains(p))
-        {
-            var horizontalTaskbar = wa.Width == screen.Bounds.Width;
-            if (horizontalTaskbar) x = Math.Clamp(p.X - w / 2, wa.Left + margin, wa.Right - w - margin);
-            else y = Math.Clamp(p.Y - h / 2, wa.Top + margin, wa.Bottom - h - margin);
-        }
-        var bounds = keptScreen != null && keptBounds is { } saved ? saved : new Rectangle(x, y, w, h);
+        var bounds = keptScreen != null && keptBounds is { } saved ? saved
+            : TaskbarPlacement.PopupBounds(screen.Bounds, wa, taskbar, lastAnchor,
+                new Size((int)(PopupWidth * scale), (int)(PopupHeight * scale)), margin);
 
         Bounds = bounds;
         if (Bounds != bounds) Bounds = bounds; // a kept spot on a monitor with another DPI gets rescaled once by WM_DPICHANGED
@@ -305,7 +304,7 @@ public sealed partial class PopupForm : Form
         base.OnResize(e);
         // Restored by something other than WM_SYSCOMMAND (e.g. Alt+Tab): put it in the right place.
         if (!restoring && !Docked && lastState == FormWindowState.Minimized && WindowState == FormWindowState.Normal)
-            BeginInvoke(() => ShowPopup());
+            BeginInvoke(ShowPopupFromLauncher);
         lastState = WindowState;
     }
 
