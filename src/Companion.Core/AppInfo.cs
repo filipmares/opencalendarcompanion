@@ -9,7 +9,8 @@ public sealed record AppInfo(
     string OpenLabel,     // tray menu text, e.g. "Open calendar"
     string OwaUrl,        // the Outlook on the web page whose sign-in tokens we borrow
     Keys Hotkey,          // default key, used with Win+Alt
-    Assembly Resources)   // assembly with the embedded wwwroot/* UI
+    Assembly Resources,   // assembly with the embedded wwwroot/* UI
+    bool SeasonalThemes = false) // offers the Christmas and Pride themes, which need styles in its wwwroot
 {
     // Every companion exe that ships in the same release ZIP (see Updater).
     public static readonly string[] AllIds = ["OpenCalendarCompanion", "OpenPeopleCompanion", "OpenFilesCompanion"];

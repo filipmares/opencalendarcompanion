@@ -29,6 +29,40 @@
   }
 }
 
+/* ---------- seasonal themes (picked from the ... or tray Theme menu) ---------- */
+:root[data-theme="christmas"] {
+  --bg: #10261a; --grid-bg: #0d2116; --surface: #183522; --surface-hover: #1f412b;
+  --border: #2b5239; --line: #1f3f2b; --text: #ffffff; --text-2: #dce9de; --text-3: #a7c1ad;
+  --brand: #e5484d; --now: #f5c542;
+  --tt-bg: #142d1e; --tt-border: #2b5239;
+  color-scheme: dark;
+}
+:root[data-theme="christmas"] body::before, :root[data-theme="pride"] body::before {
+  content: ""; position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 50; pointer-events: none;
+}
+:root[data-theme="christmas"] body::before { background: repeating-linear-gradient(135deg, #e5484d 0 8px, #ffffff 8px 16px); }
+:root[data-theme="christmas"] .title span::after { content: " \2744"; color: #cfe6ff; }
+#snow { position: fixed; inset: 0; z-index: 15; pointer-events: none; overflow: hidden; }
+#snow .flake {
+  position: absolute; top: -20px; color: #ffffff; line-height: 1; text-shadow: 0 0 4px rgba(255, 255, 255, .5);
+  animation: snowfall var(--fall) linear var(--delay) infinite;
+}
+@keyframes snowfall {
+  0% { transform: translate(0, -20px) rotate(0deg); }
+  50% { transform: translate(var(--drift), 50vh) rotate(180deg); }
+  100% { transform: translate(0, calc(100vh + 20px)) rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) { #snow { display: none; } }
+:root[data-theme="pride"] {
+  --rainbow: #e40303, #ff8c00, #ffed00, #008026, #24408e, #732982;
+  --rainbow-dark: #e40303, #ff8c00, #008026, #24408e, #732982;
+}
+:root[data-theme="pride"] body::before { background: linear-gradient(90deg, var(--rainbow)); }
+:root[data-theme="pride"] .now-line, :root[data-theme="pride"] .now-line::before { background: linear-gradient(90deg, var(--rainbow)); }
+:root[data-theme="pride"] .day.today .num, :root[data-theme="pride"] .mp-grid .today {
+  background: linear-gradient(135deg, var(--rainbow-dark)); text-shadow: 0 1px 2px rgba(0, 0, 0, .45);
+}
+
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }

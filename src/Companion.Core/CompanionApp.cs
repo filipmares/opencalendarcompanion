@@ -125,7 +125,9 @@ sealed class TrayContext : ApplicationContext
     ToolStripMenuItem ThemeMenu()
     {
         var menu = new ToolStripMenuItem("Theme");
-        foreach (var (text, value) in new[] { ("System", "system"), ("Light", "light"), ("Dark", "dark") })
+        var themes = new[] { ("System", "system"), ("Light", "light"), ("Dark", "dark") };
+        if (app.SeasonalThemes) themes = [.. themes, ("Christmas", "christmas"), ("Pride", "pride")];
+        foreach (var (text, value) in themes)
         {
             var item = new ToolStripMenuItem(text, null, (_, _) => { if (popup != null) popup.SetTheme(value); });
             menu.DropDownItems.Add(item);

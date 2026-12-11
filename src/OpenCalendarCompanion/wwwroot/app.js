@@ -51,6 +51,9 @@ if (host) {
       if (wasTop !== (state.dock.side === "top") || wasMini !== state.mini) render(true);
     } else if (m.type === "theme") {
       state.theme = m.theme;
+      document.documentElement.dataset.theme = m.theme;
+      updateSnow();
+      render();
     } else if (m.type === "teamsAvailable") {
       state.teamsAvailable = m.available === true;
     } else if (m.type === "keepOpenChanged") {
@@ -109,7 +112,7 @@ function colorVars(ev) {
   const preset = ev.category && state.categories[ev.category];
   const m = preset && /^Preset(\d+)$/i.exec(preset);
   const base = m ? PRESETS[+m[1]] || DEFAULT_COLOR : calendarColor(calendarOf(ev)) || DEFAULT_COLOR;
-  if (dark.matches) {
+  if (dark.matches || state.theme === "christmas") {
     return { "--accent": mix(base, "#ffffff", 0.1), "--fill": mix(base, "#000000", 0.38), "--fill-2": mix(base, "#000000", 0.6),
       "--edge": mix(base, "#000000", 0.5), "--ink": "#ffffff", "--ink-2": "rgba(255,255,255,.88)" };
   }
@@ -306,6 +309,22 @@ function isEventVisible(ev) { return (state.showAllDay || !ev.isAllDay) && (stat
 function eventsOn(day, list = state.events) {
   const s = startOfDay(day), e = addDays(s, 1);
   return list.filter((ev) => isEventVisible(ev) && ev.s < e && ev.e > s && !(ev.isAllDay && ev.e.getTime() === s.getTime()));
+}
+
+// Gentle falling snow for the Christmas theme; it ignores the mouse and sits below menus and tooltips.
+function updateSnow() {
+  const on = state.theme === "christmas";
+  let layer = $("snow");
+  if (!on) { layer?.remove(); return; }
+  if (layer) return;
+  layer = h("div", { id: "snow", "aria-hidden": "true" });
+  for (let i = 0; i < 28; i++) {
+    const size = 6 + Math.random() * 8;
+    layer.append(h("span", { class: "flake", style: { left: `${Math.random() * 100}%`, "font-size": `${size}px`,
+      "--fall": `${9 + Math.random() * 9}s`, "--delay": `${-Math.random() * 18}s`, "--drift": `${(Math.random() - 0.5) * 60}px`,
+      opacity: String(0.35 + Math.random() * 0.45) } }, "\u2744"));
+  }
+  document.body.append(layer);
 }
 
 // ---------- rendering ----------
@@ -989,7 +1008,7 @@ $("more").onclick = (e) => {
     state.teamsAvailable && ["Open in Teams", () => setOpener("teams"),
       { role: "menuitemradio", "aria-checked": String(eventOpener() === "teams") }],
     "-",
-    ...[["system", "Match Windows theme"], ["light", "Light theme"], ["dark", "Dark theme"]].map(([t, label]) =>
+    ...[["system", "Match Windows theme"], ["light", "Light theme"], ["dark", "Dark theme"], ["christmas", "Christmas theme"], ["pride", "Pride theme"]].map(([t, label]) =>
       [label, () => send({ type: "theme", theme: t }), { role: "menuitemradio", "aria-checked": String(state.theme === t) }]),
     "-",
     ["Check for updates…", () => send({ type: "checkUpdates" })],

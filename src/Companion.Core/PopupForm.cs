@@ -48,18 +48,19 @@ public sealed partial class PopupForm : Form
     }
 
     // Theme: "system" follows Windows; "light" or "dark" forces the page's prefers-color-scheme.
+    // Apps with SeasonalThemes also accept "christmas" (a dark look) and "pride" (rainbow accents that follow Windows).
     string theme = "system";
     public string Theme => theme;
 
     public void SetTheme(string value)
     {
-        theme = value is "light" or "dark" ? value : "system";
+        theme = value is "light" or "dark" || app.SeasonalThemes && value is "christmas" or "pride" ? value : "system";
         Settings.SetValue("Theme", theme);
         if (view.CoreWebView2 is { } cw)
             cw.Profile.PreferredColorScheme = theme switch
             {
                 "light" => CoreWebView2PreferredColorScheme.Light,
-                "dark" => CoreWebView2PreferredColorScheme.Dark,
+                "dark" or "christmas" => CoreWebView2PreferredColorScheme.Dark,
                 _ => CoreWebView2PreferredColorScheme.Auto,
             };
         Post(new { type = "theme", theme });
