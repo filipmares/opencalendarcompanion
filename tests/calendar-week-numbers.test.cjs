@@ -206,3 +206,16 @@ test("month picker only adds week numbers for Monday-first weeks", () => {
   assert.equal(grid.props.class, "mp-grid");
   assert.equal(grid.children.length, 7 + 6 * 7);
 });
+
+test("hiding weekends shows a five-day strip and arrow keys skip Saturday and Sunday", () => {
+  const app = ui();
+  menuItem(app.menu(), "Show weekends").props.onclick();
+  assert.equal(app.state.showWeekends, false);
+  assert.equal(app.saved.get("showWeekends"), "false");
+  assert.deepEqual(app.elements.get("days").children.map((day) => day.children[1].children[0]),
+    ["30", "1", "2", "3", "4"]);
+  assert.equal(app.elements.get("days").style.gridTemplateColumns, "repeat(5, 1fr)");
+  assert.equal(app.run("localIso(stepDay(new Date(2026, 11, 4), 1)).slice(0, 10)"), "2026-12-07");
+  assert.equal(app.run("localIso(stepDay(new Date(2026, 11, 7), -1)).slice(0, 10)"), "2026-12-04");
+  assert.equal(ui(app.saved).state.showWeekends, false);
+});

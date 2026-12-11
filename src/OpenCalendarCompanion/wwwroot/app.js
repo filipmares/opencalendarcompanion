@@ -160,6 +160,7 @@ const state = {
   theme: "system",
   showAllDay: localStorage.getItem("showAllDay") !== "false",
   showFocusTime: localStorage.getItem("showFocusTime") !== "false",
+  showWeekends: localStorage.getItem("showWeekends") !== "false",
   range: null,          // { start, end } currently loaded
   events: [],
   categories: {},
@@ -276,6 +277,20 @@ function toggleWeekNumbers() {
   if (!$("monthPicker").hidden) renderPicker();
 }
 
+const isWeekend = (d) => d.getDay() === 0 || d.getDay() === 6;
+// Moves by whole days, skipping Saturday and Sunday while weekends are hidden.
+function stepDay(d, dir) {
+  let n = addDays(d, dir);
+  while (!state.showWeekends && isWeekend(n)) n = addDays(n, dir);
+  return n;
+}
+
+function toggleWeekends() {
+  state.showWeekends = !state.showWeekends;
+  localStorage.setItem("showWeekends", String(state.showWeekends));
+  renderWeek();
+}
+
 // Viva Insights books focus, break, catch-up and learning time on your own calendar. Their subjects are
 // localized, but the body starts with the (untranslated) product name, so match on that instead.
 function isInsightsBlock(ev) {
@@ -316,6 +331,7 @@ function renderWeek() {
   const days = [];
   for (let i = 0; i < 7; i++) {
     const d = addDays(start, i);
+    if (!state.showWeekends && isWeekend(d)) continue;
     const cls = ["day", sameDay(d, today) && "today", sameDay(d, state.selected) && "selected",
       eventsOn(d).some((e) => !e.isCancelled) && "busy"].filter(Boolean).join(" ");
     days.push(h("button", { class: cls, onclick: () => select(d), "aria-label": fmtAgendaDay.format(d), "aria-current": sameDay(d, today) ? "date" : null },
@@ -323,6 +339,7 @@ function renderWeek() {
       h("span", { class: "num", "data-month": fmtMonthShort.format(d) }, String(d.getDate())),
       h("span", { class: "dot" })));
   }
+  $("days").style.gridTemplateColumns = `repeat(${days.length}, 1fr)`;
   $("days").replaceChildren(...days);
 }
 
@@ -842,6 +859,7 @@ $("more").onclick = (e) => {
     [state.weekStartsMonday ? "Show ISO week numbers" : "ISO week numbers require Monday",
       state.weekStartsMonday ? toggleWeekNumbers : null,
       { role: "menuitemcheckbox", "aria-checked": String(state.showWeekNumbers) }],
+    ["Show weekends", toggleWeekends, { role: "menuitemcheckbox", "aria-checked": String(state.showWeekends) }],
     "-",
     ["Open events in Outlook on the web", () => setOpener("web"),
       { role: "menuitemradio", "aria-checked": String(eventOpener() === "web") }],
@@ -875,8 +893,8 @@ document.addEventListener("keydown", (e) => {
     else if (!$("monthPicker").hidden) $("dateHeading").click();
     else if (state.query || (inInput && e.target.value)) { $("search").value = ""; state.query = ""; render(true); }
     else send({ type: "hide" });
-  } else if (!inInput && e.key === "ArrowLeft") select(addDays(state.selected, -1));
-  else if (!inInput && e.key === "ArrowRight") select(addDays(state.selected, 1));
+  } else if (!inInput && e.key === "ArrowLeft") select(stepDay(state.selected, -1));
+  else if (!inInput && e.key === "ArrowRight") select(stepDay(state.selected, 1));
   else if (!inInput && e.key.toLowerCase() === "t") $("today").click();
   else if (e.ctrlKey && e.key.toLowerCase() === "f") { e.preventDefault(); $("search").focus(); }
 });
