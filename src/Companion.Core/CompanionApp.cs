@@ -9,19 +9,44 @@ public static class CompanionApp
     // configure wires the app's own web messages onto the popup before it loads.
     public static void Run(AppInfo app, Action<PopupForm, OwaTokenProvider> configure)
     {
-        using var mutex = new Mutex(true, $@"Local\{app.Id}", out var first);
-        using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{app.Id}.Show");
-        if (!first) { showSignal.Set(); return; }
-        using var exitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ExitSignalName(app.Id));
-        // Set before creating windows so taskbar pins group by stable AppUserModelID across folder updates.
-        _ = SetCurrentProcessExplicitAppUserModelID(app.AppUserModelId);
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
-        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-        // Capture after PerMonitorV2 so launchPoint is in physical screen coordinates.
-        var launchPoint = Cursor.Position;
-        var background = Environment.GetCommandLineArgs().Contains("--background");
-        Application.Run(new TrayContext(app, configure, showSignal, exitSignal, background ? null : launchPoint));
+        // These objects used to get the descriptor the runtime hands out by default, which is open to the
+        // whole logon session; LocalSignal asks for the current-user one instead. Disposed by hand rather
+        // than with `using` because creating them can fail in a way this method wants to answer with a
+        // sentence.
+        Mutex? mutex = null;
+        EventWaitHandle? showSignal = null, exitSignal = null;
+        try
+        {
+            mutex = LocalSignal.SingleInstanceLock($@"Local\{app.Id}", out var first);
+            showSignal = LocalSignal.Event($@"Local\{app.Id}.Show");
+            if (!first) { showSignal.Set(); return; }
+            exitSignal = LocalSignal.Event(ExitSignalName(app.Id));
+
+            // Set before creating windows so taskbar pins group by stable AppUserModelID across folder
+            // updates - and after the early return above, so a second instance leaves before it owns one.
+            _ = SetCurrentProcessExplicitAppUserModelID(app.AppUserModelId);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            // Capture after PerMonitorV2 so launchPoint is in physical screen coordinates.
+            var launchPoint = Cursor.Position;
+            var background = Environment.GetCommandLineArgs().Contains("--background");
+            Application.Run(new TrayContext(app, configure, showSignal, exitSignal, background ? null : launchPoint));
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
+        {
+            // Two shapes of "somebody else owns these names". Measured rather than guessed: an object
+            // created by a build that predates this restriction is not merely less privileged, CurrentUserOnly
+            // refuses to open it at all, which is why LocalSignal falls back before it comes to this.
+            MessageBox.Show($"{app.Name} is already running in this session and this instance can't reach it.\n\n" +
+                "Quit it from the tray icon, or sign out and back in.", app.Name);
+        }
+        finally
+        {
+            exitSignal?.Dispose();
+            showSignal?.Dispose();
+            mutex?.Dispose();
+        }
     }
 
     // Lets the updater close a sibling app so its exe isn't locked while files are replaced.
@@ -90,6 +115,7 @@ sealed class TrayContext : ApplicationContext
             var env = await CoreWebView2Environment.CreateAsync(null, app.DataFolder,
                 new CoreWebView2EnvironmentOptions { AllowSingleSignOnUsingOSPrimaryAccount = true });
             tokens = new OwaTokenProvider(env, app);
+            tokens.SignInBlocked += message => tray.ShowBalloonTip(10000, app.Name, message, ToolTipIcon.Warning);
             await tokens.InitAsync();
             popup = new PopupForm(app);
             configure(popup, tokens);

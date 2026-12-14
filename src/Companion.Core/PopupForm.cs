@@ -20,6 +20,7 @@ public sealed partial class PopupForm : Form
 
     readonly WebView2 view = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(0x1F, 0x1F, 0x1F) };
     readonly AppInfo app;
+    readonly DiagnosticLog log;
     readonly ShortcutRegistration shortcuts;
     readonly PopupScreenPreference screenPreference = new();
     readonly System.Windows.Forms.Timer idleSuspendTimer;
@@ -36,6 +37,7 @@ public sealed partial class PopupForm : Form
     public PopupForm(AppInfo app)
     {
         this.app = app;
+        log = DiagnosticLog.For(app);
         shortcuts = new ShortcutRegistration(
             (id, shortcut) => RegisterHotKey(Handle, id, shortcut.Modifiers | 0x4000, (uint)shortcut.Key),
             id => UnregisterHotKey(Handle, id));
@@ -195,10 +197,19 @@ public sealed partial class PopupForm : Form
         cw.WebResourceRequested += (_, e) => e.Response = ServeEmbedded(env, app, e.Request.Uri);
         cw.Settings.AreDefaultContextMenusEnabled = false;
         cw.Settings.IsStatusBarEnabled = false;
-        cw.Settings.AreDevToolsEnabled = Debugger.IsAttached || Environment.GetEnvironmentVariable("OCC_DEVTOOLS") == "1";
+        cw.Settings.AreDevToolsEnabled = Debugger.IsAttached || log.Enabled;
         cw.Settings.IsZoomControlEnabled = false;
         cw.WebMessageReceived += OnMessage;
-        cw.NewWindowRequested += (_, e) => { e.Handled = true; OpenUrl(e.Uri); };
+        // The bridge can shell-open URLs, write the clipboard, start an update and ask Microsoft for the
+        // user's data. Accepting commands only from the document we serve is what keeps that from being a
+        // general remote-control interface, and these two pins are what give it meaning: one navigation
+        // away would put somebody else's document in a position to issue those commands.
+        cw.NavigationStarting += (_, e) => e.Cancel = !IsOwnDocument(e.Uri, app.VirtualHost);
+        cw.FrameNavigationStarting += (_, e) => e.Cancel = true; // the UI has no frames; a frame is just a second document that can post
+        // Nothing may reach the shell except through an explicit "open" or "join" message, so a window
+        // the UI never asked for is swallowed rather than launched. The UI opens no windows: no
+        // window.open, no target=_blank, no anchors. The token WebView already does exactly this.
+        cw.NewWindowRequested += (_, e) => e.Handled = true;
         cw.NavigationCompleted += (_, _) =>
         {
             Post(new { type = "dock", side = dock, autoHide, compact });
@@ -371,8 +382,26 @@ public sealed partial class PopupForm : Form
     public static string Str(JsonElement m, string name) =>
         m.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
 
+    // The popup serves exactly one origin, and only documents from that origin may drive the app.
+    // Compared by authority rather than by prefix, so neither "app.x.evil.test" nor the credential trick
+    // "app.x@evil.test" qualifies.
+    internal static bool IsOwnDocument(string? url, string virtualHost) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)
+        && uri.Authority.Equals(virtualHost, StringComparison.OrdinalIgnoreCase);
+
     async void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
+        // Before anything is read out of the message: this switch now covers dock, theme, keepOpen, drag
+        // and checkUpdates on top of join, open, copy and mail, and none of them mean anything outside the
+        // UI we serve.
+        if (!IsOwnDocument(e.Source, app.VirtualHost))
+        {
+            // Loud in the debugger and under OCC_DEVTOOLS, silent otherwise: if a WebView2 version ever
+            // reports Source differently than we expect, the app would look dead rather than odd.
+            log.Line($"Ignored a web message from {e.Source}.");
+            return;
+        }
         using var doc = JsonDocument.Parse(e.WebMessageAsJson);
         var m = doc.RootElement;
         var type = Str(m, "type");
@@ -392,6 +421,12 @@ public sealed partial class PopupForm : Form
             case "theme": SetTheme(Str(m, "theme")); break;
             case "keepOpen": SetKeepOpen(m.TryGetProperty("on", out var on) && on.ValueKind == JsonValueKind.True); break;
             case "drag": BeginDrag(); break;
+            // The page can start an interactive update check, and "interactive" is also the one condition that
+            // lets OCC_ALLOW_UNSIGNED_UPDATES apply at all (Updater.ValidateArchive). So this is the single
+            // place where a message from the UI can reach a signature decision, which is worth saying out
+            // loud: the variable still has to be in this user's environment first, which takes a shell on the
+            // machine, and the only document allowed to send this message is the one this app serves - see
+            // IsOwnDocument at the top of this method.
             case "checkUpdates":
                 if (!IsDisposed && IsHandleCreated) BeginInvoke(() => _ = Updater.CheckAsync(app, interactive: true));
                 break;
@@ -411,7 +446,13 @@ public sealed partial class PopupForm : Form
     {
         var id = m.TryGetProperty("id", out var v) ? v.GetInt32() : 0;
         try { Post(new { type = "data", id, data = await work() }); }
-        catch (Exception ex) { Post(new { type = "error", id, message = ex.Message }); }
+        catch (Exception ex)
+        {
+            // The page shows this string, so it gets a sentence a person can act on rather than our
+            // exception text; the detail is kept where a developer can still see it.
+            Debug.WriteLine(ex);
+            Post(new { type = "error", id, message = FriendlyError.Message(ex) });
+        }
     }
 
     public static void Join(string url)
@@ -428,9 +469,15 @@ public sealed partial class PopupForm : Form
 
     public static void OpenUrl(string url)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http" or "mailto" or "msteams")) return;
+        if (!IsOpenableUrl(url)) return;
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
     }
+
+    // Only schemes that mean "hand this to the app the user already chose". UseShellExecute hands
+    // whatever it is given to the shell, and the shell also understands file: and bare paths, so the
+    // scheme check is the only thing between a URL-shaped string and an executable.
+    internal static bool IsOpenableUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" or "mailto" or "msteams";
 
     protected override void WndProc(ref Message m)
     {

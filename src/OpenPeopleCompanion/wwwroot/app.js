@@ -361,7 +361,10 @@ async function show(build) {
 function friendly(err, what = "people") {
   const m = String(err && err.message || err);
   if (/sign.?in/i.test(m)) return "Sign in to Outlook on the web from the tray menu to see people.";
-  return `Couldn't load ${what}. ` + m;
+  // The native side sends exactly one sentence written for a person, so it is the whole message; prefixing
+  // it used to wrap "Couldn't reach Microsoft 365." inside "Couldn't load people. ". `what` still speaks in
+  // the one case where nothing else does - a rejection with no message at all.
+  return m || `Couldn't load ${what}.`;
 }
 
 function render() {

@@ -191,10 +191,13 @@ test("phone numbers are labeled by type, and plain saved numbers still show as P
 test("an org chart error shows below the contact card instead of over it", async () => {
   const app = people();
   app.run("renderPerson(person)", person);
-  await app.replyOrgError("Response status code does not indicate success: 401");
+  await app.replyOrgError("Couldn't reach Microsoft 365. Check your connection, then try again.");
   assert.notEqual(app.get("status").hidden, false);
   const error = descendants(app.get("scroller")).find((c) => c.className === "org-error");
-  assert.match(error.textContent, /^Couldn't load org chart\. .*401/);
+  // What the native side sends is the sentence the person reads, so the page has to show it unchanged:
+  // prefixing it with "Couldn't load org chart. " put our words in front of a message that is already one.
+  // Which strings the bridge may send at all is decided on the native side and pinned by FriendlyErrorTests.
+  assert.match(error.textContent, /^Couldn't reach Microsoft 365\. Check your connection/);
   assert.ok(descendants(app.get("scroller")).some((c) => c.className === "profile-head"));
   const before = app.messages.filter((m) => m.type === "org").length;
   error.children.at(-1).click();

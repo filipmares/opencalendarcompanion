@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <!-- One policy for all three interfaces, pinned by tests/ui-csp.test.cjs: nothing from anywhere but
+       this app's own files, and no inline styles or scripts. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
   <title>Open Files Companion</title>
   <link rel="stylesheet" href="app.css">

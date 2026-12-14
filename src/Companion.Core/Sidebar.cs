@@ -188,6 +188,11 @@ public sealed partial class PopupForm
                 Marshal.StructureToPtr(wp, m.LParam, false);
             }
         }
+        // The appbar message is a registered name, so anything running as this user can send it and ask us to
+        // move ourselves or take TopMost. That is left alone on purpose: it buys nothing here to authenticate
+        // it, since a process that can post this message can already move the window with SetWindowPos and
+        // read the token out of memory. What the popup will not do on an outside request is open a URL or
+        // start an update, which is why the bridge has an origin check and this does not.
         if (m.Msg == AppBarMessage)
         {
             if (m.WParam == 1 && !resizing && !positioning) Reposition();

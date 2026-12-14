@@ -27,8 +27,11 @@ sealed class PeopleSource(ITokenProvider tokens, HttpClient? client = null)
     const string UserFields = "id,displayName,mail,userPrincipalName,jobTitle,department,officeLocation,companyName,businessPhones,mobilePhone";
     internal const int InitialManagerLevels = 3;
     internal const int MaxManagerLevels = 15;
-    static readonly HttpClient SharedHttp = new();
-    readonly HttpClient http = client ?? SharedHttp;
+    // The directory walk stops here. It used to be a bare `list.Count < 500` in the loop condition, which
+    // capped how many people were collected but said nothing about where the next page came from; the
+    // ceiling now travels with PagedRequests, which also refuses an off-origin nextLink.
+    const int MaxDirectoryPeople = 500;
+    readonly HttpClient http = client ?? CompanionHttp.Shared;
     readonly ConcurrentDictionary<string, Task<string?>> photos = new(StringComparer.OrdinalIgnoreCase);
     readonly ConcurrentDictionary<string, Task<Person?>> managers = new(StringComparer.OrdinalIgnoreCase);
     readonly ConcurrentDictionary<string, Task<int?>> reportCounts = new(StringComparer.OrdinalIgnoreCase);
@@ -56,6 +59,9 @@ sealed class PeopleSource(ITokenProvider tokens, HttpClient? client = null)
     {
         try
         {
+            // The query is free text from the search box going into an OData $filter. The single quotes are
+            // doubled and the whole filter percent-encoded, so a department name cannot close the literal it
+            // is inside or start a path. GraphFilterTests pins both halves.
             var filter = Uri.EscapeDataString($"startsWith(department,'{query.Replace("'", "''")}')");
             var json = await SendJsonAsync(TokenResource.Graph, HttpMethod.Get, $"https://graph.microsoft.com/v1.0/users?$filter={filter}&$select={UserFields}&$top={size}", null, ct);
             return Sort(Arr(Get(json, "value")).OfType<JsonNode>().Select(MapUser));
@@ -198,8 +204,11 @@ sealed class PeopleSource(ITokenProvider tokens, HttpClient? client = null)
         Action<OrgProgress>? progress = null, CancellationToken ct = default)
     {
         if (maxManagerLevels is < 1 or > MaxManagerLevels) throw new ArgumentOutOfRangeException(nameof(maxManagerLevels));
-        var person = await GetUserAsync(key, ct) ?? throw new InvalidOperationException("That person isn't in your organization's directory.");
-        if (person.Id == null) throw new InvalidOperationException("This directory entry has no user ID.");
+        // Both are sentences written for the person in front of the popup, so they are marked as such:
+        // FriendlyError lets a UserFacingException through as it stands and replaces anything else with a
+        // general fault, which would throw away the one thing we know about this failure.
+        var person = await GetUserAsync(key, ct) ?? throw new UserFacingException("That person isn't in your organization's directory.");
+        if (person.Id == null) throw new UserFacingException("This directory entry has no user ID.");
         progress?.Invoke(new OrgProgress("person", Person: person));
         async Task<List<Person>> LoadReportsAsync(string id, string stage)
         {
@@ -271,12 +280,14 @@ sealed class PeopleSource(ITokenProvider tokens, HttpClient? client = null)
     {
         var list = new List<Person>();
         string? url = "https://graph.microsoft.com/v1.0/" + path;
-        while (url != null && list.Count < 500)
+        while (url != null)
         {
             var json = await SendJsonAsync(TokenResource.Graph, HttpMethod.Get, url, null, ct);
             foreach (var u in Arr(Get(json, "value")))
                 if (u != null && (Str(Get(u, "@odata.type")) ?? "#microsoft.graph.user") == "#microsoft.graph.user") list.Add(MapUser(u));
-            url = Str(Get(json, "@odata.nextLink"));
+            // Graph's own nextLink is text in a response body: followed blindly it posts this bearer token
+            // to whatever absolute URL a response names. See PagedRequests.
+            url = PagedRequests.Next(json, url, list.Count, MaxDirectoryPeople);
         }
         return list;
     }

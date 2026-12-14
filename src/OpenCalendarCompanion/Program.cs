@@ -15,7 +15,7 @@ static class Program
             "https://outlook.office.com/calendar/view/day", Keys.C, Assembly.GetExecutingAssembly(), SeasonalThemes: true) { CanDockTop = true };
         CompanionApp.Run(app, (popup, tokens) =>
         {
-            var source = new OutlookRestSource(tokens);
+            var source = new OutlookRestSource(tokens, diagnostics: DiagnosticLog.For(app));
             popup.SettingsRequested = () => popup.Post(new { type = "settings" });
             popup.AppMessage = async (type, m) =>
             {
@@ -29,11 +29,15 @@ static class Program
                                 ? ids.EnumerateArray().Where(i => i.ValueKind == JsonValueKind.String).Select(i => i.GetString()!).ToHashSet()
                                 : [];
                             var data = await source.GetAsync(DateTime.Parse(PopupForm.Str(m, "start")), DateTime.Parse(PopupForm.Str(m, "end")), extra);
-                            popup.Post(new { type = "data", id, data.Events, data.Categories, data.Calendars, data.FailedCalendars });
+                            popup.Post(new { type = "data", id, data.Events, data.Categories, data.Calendars, data.FailedCalendars, data.IsPartial });
                         }
                         catch (Exception ex)
                         {
-                            popup.Post(new { type = "error", id, message = ex.Message });
+                            // The page prints this string verbatim, and "load" answers here rather than through
+                            // PopupForm.ReplyAsync, so this sink has to do the same job: the person gets the
+                            // sentence written for them, the full exception goes where a developer looks.
+                            System.Diagnostics.Debug.WriteLine(ex);
+                            popup.Post(new { type = "error", id, message = FriendlyError.Message(ex), userFacing = ex is UserFacingException });
                         }
                         break;
                     case "openEvent": OpenEvent(app, m); break;

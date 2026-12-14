@@ -112,6 +112,43 @@ jobs:
         timestamp-rfc3161: http://timestamp.acs.microsoft.com
         timestamp-digest: SHA256
 
+    - name: Confirm the executables are signed
+      id: signed
+      shell: pwsh
+      run: |
+        # Not "did the signing step run" but "is the file signed". The apps refuse an update whose executables
+        # are not signed by the publisher, so a release cut without the signing credentials is not a release
+        # missing a nicety - it is one nobody can install by updating. Testing the step's own condition would
+        # miss the case where the action ran and signed nothing, which is the one worth catching.
+        $unsigned = @()
+        foreach ($rid in 'win-x64', 'win-arm64') {
+          foreach ($app in $env:APPS -split ' ') {
+            $exe = "stage/$rid/$app.exe"
+            # A file that isn't there is not signed, and saying so is better than the error Get-Authenticode
+            # Signature throws for a missing path - which would read like a bug in this step rather than a
+            # publish that produced no executable.
+            if (!(Test-Path $exe)) { $unsigned += "$rid/$app.exe [missing]"; continue }
+            $signature = Get-AuthenticodeSignature $exe
+            if ($signature.Status -eq 'Valid') {
+              "signed: $rid/$app.exe -> $($signature.SignerCertificate.Subject)"
+            } else {
+              $unsigned += "$rid/$app.exe [$($signature.Status)]"
+            }
+          }
+        }
+        if ($unsigned.Count -eq 0) {
+          echo "state=true" >> $env:GITHUB_OUTPUT
+          exit 0
+        }
+        # Warn rather than fail, as the plan chose: a maintainer can still publish an unsigned pre-release. But
+        # the fact goes on the release page and not only into a log nobody opens, because the person the
+        # refusal will confuse is the one downloading the ZIP.
+        "::warning::Release is UNSIGNED and the apps will refuse to update to it: $($unsigned -join ', ')"
+        $why = $unsigned -join ', '
+        echo "state=false" >> $env:GITHUB_OUTPUT
+        echo "warning=**This release is not signed.** Its executables failed Authenticode validation ($why), so in-app updates to it are refused by design. Install it by hand only if you trust where the files came from." >> $env:GITHUB_OUTPUT
+        "**Unsigned executables:** $why" >> $env:GITHUB_STEP_SUMMARY
+
     - name: Prepare artifacts
       shell: pwsh
       run: |
@@ -151,6 +188,8 @@ jobs:
           | `OpenCompanion-${{ github.ref_name }}-win-arm64.zip` | ARM64 Windows (Surface, Snapdragon) |
 
           **Portable and self-contained**: unzip, run `OpenCalendarCompanion.exe`, `OpenPeopleCompanion.exe`, or `OpenFilesCompanion.exe`, and pin them to your taskbar. No install, no .NET needed. Each app checks for updates on start.
+
+          ${{ steps.signed.outputs.warning }}
 
           ---
         append_body: true

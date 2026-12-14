@@ -61,7 +61,7 @@ public sealed class FilesSource : IDisposable
     {
         var (predicate, searchKey) = BuildSearch(query, extensions, scope, from);
         if (from > 0 && (cursor?.Key != searchKey || cursor.Next != from))
-            throw new InvalidOperationException("Start this search again before loading another page.");
+            throw new UserFacingException("Start this search again before loading another page.");
         Cancel();
         using var cancellation = new CancellationTokenSource();
         pending = cancellation;
@@ -175,7 +175,7 @@ public sealed class FilesSource : IDisposable
         var (predicate, searchKey) = BuildSearch(query, extensions, scope, from);
         var previous = groupCursor;
         if (previous?.Key != searchKey || previous.Next[priority] != from || !previous.More[priority])
-            throw new InvalidOperationException("Start this search again before loading more files.");
+            throw new UserFacingException("Start this search again before loading more files.");
         Cancel();
         using var cancellation = new CancellationTokenSource();
         pending = cancellation;
@@ -257,12 +257,12 @@ public sealed class FilesSource : IDisposable
                 }
             }, ct);
         if ((int)response.StatusCode == 429)
-            throw new InvalidOperationException("Microsoft is limiting requests. Wait before trying again.");
+            throw new UserFacingException("Microsoft is limiting requests. Wait before trying again.");
         if (response.StatusCode == HttpStatusCode.Forbidden)
-            throw new InvalidOperationException(
+            throw new UserFacingException(
                 $"This account or tenant does not permit file search{await ReasonAsync(response, ct)}.");
         if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException(
+            throw new UserFacingException(
                 $"File search returned HTTP {(int)response.StatusCode}{await ReasonAsync(response, ct)}. Try another query or sign in again.");
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         var container = document.RootElement.GetProperty("value")[0].GetProperty("hitsContainers")[0];
@@ -276,7 +276,7 @@ public sealed class FilesSource : IDisposable
                 var rawUrl = Read(resource, "webUrl");
                 if (name.Length == 0 || !Uri.TryCreate(rawUrl, UriKind.Absolute, out var url) ||
                     url.Scheme != "https" || url.UserInfo.Length != 0)
-                    throw new InvalidOperationException("Search returned a file without a usable name or HTTPS location.");
+                    throw new UserFacingException("Search returned a file without a usable name or HTTPS location.");
                 var creator = resource.TryGetProperty("createdBy", out var by) && by.TryGetProperty("user", out var user)
                     ? Read(user, "displayName") : "";
                 files.Add(new FileResult(url.AbsoluteUri, name, url.AbsoluteUri,
@@ -293,10 +293,10 @@ public sealed class FilesSource : IDisposable
     {
         using var me = await ReadJsonAsync(TokenResource.Graph, "https://graph.microsoft.com/v1.0/me?$select=id,userPrincipalName,mail", ct);
         if (!Guid.TryParse(Read(me.RootElement, "id"), out var id))
-            throw new InvalidOperationException("Microsoft did not return your account ID. Sign in again.");
+            throw new UserFacingException("Microsoft did not return your account ID. Sign in again.");
         var addresses = new[] { Read(me.RootElement, "userPrincipalName"), Read(me.RootElement, "mail") }
             .Where(s => s.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (addresses.Length == 0) throw new InvalidOperationException("Microsoft did not return your sign-in address. Sign in again.");
+        if (addresses.Length == 0) throw new UserFacingException("Microsoft did not return your sign-in address. Sign in again.");
         var claims = string.Join(" OR ", addresses.Select(a => Quote($"i:0#.f|membership|{a.ToLowerInvariant()}")));
         var mine = $"AuthorOWSUSER:({claims}) OR EditorOWSUSER:({claims}) OR ModifierAADIDs:{Quote(id.ToString())}";
 
@@ -378,7 +378,8 @@ public sealed class FilesSource : IDisposable
     {
         try { return (await load(ct), ""); }
         catch (RankingUnavailableException ex) { return ([], $"{name} priority is unavailable. {ex.Message}"); }
-        catch (TokenUnavailableException ex) { return ([], $"{name} priority is unavailable. {ex.Message}"); }
+        catch (Exception ex) when (ex is TokenUnavailableException or UserFacingException)
+        { return ([], $"{name} priority is unavailable. {ex.Message}"); }
         catch (HttpRequestException ex)
         {
             var reason = ex.StatusCode is { } status ? $"HTTP {(int)status}" : "connection failed";
@@ -436,7 +437,8 @@ public sealed class FilesSource : IDisposable
         {
             string authorization;
             try { authorization = await tokens.GetTokenAsync(resource).WaitAsync(TimeSpan.FromSeconds(90), ct); }
-            catch (InvalidOperationException ex) { throw new TokenUnavailableException(ex.Message, ex); }
+            catch (InvalidOperationException ex)
+            { throw new TokenUnavailableException(ex.Message, ex); }
             ct.ThrowIfCancellationRequested();
             using var request = new HttpRequestMessage(method, url);
             request.Headers.TryAddWithoutValidation("Authorization", authorization);
@@ -457,14 +459,14 @@ public sealed class FilesSource : IDisposable
     public string Act(string key, string action)
     {
         if (!known.TryGetValue(key, out var file))
-            throw new InvalidOperationException("This result has expired. Search again before opening or copying it.");
+            throw new UserFacingException("This result has expired. Search again before opening or copying it.");
         if (action == "copy")
         {
             Clipboard.SetText(file.WebUrl);
             return "Online location copied. No sharing permissions changed.";
         }
         if (action is not ("desktop" or "web"))
-            throw new InvalidOperationException("This file action is not available.");
+            throw new UserFacingException("This file action is not available.");
         if (action == "desktop")
         {
             var scheme = file.Extension switch
@@ -513,8 +515,26 @@ public sealed class FilesSource : IDisposable
     private static string Read(JsonElement item, string property) =>
         item.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
 
-    private static void Launch(string url) =>
+    // The closed set of shapes this class will let the shell open. UseShellExecute understands file: and
+    // bare paths as well as URLs, so "this string parsed as a URI" is not a reason to launch it - and the
+    // address here comes from a Graph search response for a file somebody else shared. The web viewer is
+    // https; the desktop handoff is one of the three Office URI schemes named by Act, carrying that same
+    // https address.
+    internal static bool IsLaunchable(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.UserInfo.Length != 0) return false;
+        if (uri.Scheme == Uri.UriSchemeHttps) return true;
+        return uri.Scheme is "ms-word" or "ms-excel" or "ms-powerpoint"
+            && url.StartsWith($"{uri.Scheme}:ofv|u|https://", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Everything that reaches the shell goes through here, so the rule above cannot be bypassed by a future
+    // caller that builds its own URL.
+    private static void Launch(string url)
+    {
+        if (!IsLaunchable(url)) throw new UserFacingException("That result can't be opened from here.");
         Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+    }
 
     public void Dispose()
     {

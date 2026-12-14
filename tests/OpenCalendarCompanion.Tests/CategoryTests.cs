@@ -44,6 +44,29 @@ public class CategoryTests
         Assert.Contains("/api/v2.0/me/calendars/gmail%2F1/calendarview", handler.Paths);
     }
 
+    [Theory]
+    [InlineData("/me/calendarview", true)]
+    [InlineData("/me/calendarview", false)]
+    [InlineData("/calendars/gmail%2F1/calendarview", true)]
+    [InlineData("/me/calendars", true)]
+    public async Task KeepsResultsAndWarnsOnlyWhenMorePagesRemainAtTheLimit(string endpoint, bool more)
+    {
+        var list = endpoint == "/me/calendars";
+        var count = list ? 1000 : 2000;
+        var items = Enumerable.Range(0, count).Select(i => new { Id = $"item-{i}" });
+        var body = new Dictionary<string, object> { ["value"] = items };
+        if (more) body["@odata.nextLink"] = "/unexpected-page";
+        var handler = new FakeOutlookHandler { OverridePath = endpoint, OverrideBody = System.Text.Json.JsonSerializer.Serialize(body) };
+        using var client = new HttpClient(handler);
+        var source = new OutlookRestSource(new FakeTokenProvider(), client);
+
+        var data = await source.GetAsync(DateTime.Today, DateTime.Today.AddDays(42), ["gmail/1"]);
+
+        Assert.Equal(more, data.IsPartial);
+        Assert.Equal(count, list ? data.Calendars!.Count : data.Events.Count(e => e.Id.StartsWith("item-")));
+        Assert.DoesNotContain("/unexpected-page", handler.Paths);
+    }
+
     sealed class FakeTokenProvider : ITokenProvider
     {
         public string Account { get; set; } = "first";
@@ -63,6 +86,8 @@ public class CategoryTests
             """;
 
         public List<string> Paths { get; } = [];
+        public string? OverridePath { get; init; }
+        public string? OverrideBody { get; init; }
 
         static string Event(string subject, string? sensitivity = null) =>
             "{\"value\":[{\"Id\":\"" + subject + "\",\"Subject\":\"" + subject +
@@ -82,7 +107,9 @@ public class CategoryTests
             Paths.Add(request.RequestUri.GetComponents(UriComponents.Path, UriFormat.UriEscaped).Insert(0, "/"));
             if (path.Contains("/calendars/broken/", StringComparison.Ordinal))
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
-            var json = path.EndsWith("/MasterCategories", StringComparison.Ordinal)
+            var json = OverridePath != null && path.EndsWith(OverridePath, StringComparison.Ordinal)
+                ? OverrideBody!
+                : path.EndsWith("/MasterCategories", StringComparison.Ordinal)
                 ? $"{{\"value\":[{{\"DisplayName\":\"Work\",\"Color\":\"{color}\"}}]}}"
                 : path.EndsWith("/me/calendars", StringComparison.Ordinal)
                     ? Calendars

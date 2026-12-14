@@ -66,9 +66,9 @@ public class FilesSourceTests
         using var source = new FilesSource(new Tokens(), client);
         await source.SearchAsync("change safety", [], 0, "all");
         Assert.StartsWith("isDocument=true AND (change safety) AND (", queries[0]);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => source.SearchAsync("change safety", [], 1));
+        await Assert.ThrowsAsync<UserFacingException>(() => source.SearchAsync("change safety", [], 1));
         await source.SearchAsync("*", [], 0);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => source.SearchAsync("*", [], 1, "all"));
+        await Assert.ThrowsAsync<UserFacingException>(() => source.SearchAsync("*", [], 1, "all"));
         await Assert.ThrowsAsync<ArgumentException>(() => source.SearchAsync("change", [], 0, "unknown"));
         Assert.Equal(2, queries.Count);
     }
@@ -108,6 +108,25 @@ public class FilesSourceTests
         Assert.Equal(expected, FilesSource.BrowserUrl(input));
     }
 
+    // Both shapes this app hands to the shell, plus everything that must not reach it. UseShellExecute also
+    // understands file: and bare program names, and the address comes from a search response for a file
+    // somebody shared, so "it parsed as a URI" cannot be the reason to launch it. The desktop handoff is
+    // checked down to its target too: an Office URI scheme is only accepted while the address behind it is
+    // still the https one the result was accepted for.
+    [Theory]
+    [InlineData("https://tenant.sharepoint.com/Docs/Plan.pptx?web=1", true)]
+    [InlineData("ms-word:ofv|u|https://tenant.sharepoint.com/Docs/Plan.docx", true)]
+    [InlineData("ms-excel:ofv|u|https://tenant-my.sharepoint.com/personal/a/Book.xlsx", true)]
+    [InlineData("file:///C:/temp/recording", false)]
+    [InlineData("http://tenant.sharepoint.com/Docs/Plan.docx", false)]
+    [InlineData("https://tenant.sharepoint.com@evil.test/Docs/Plan.docx", false)]
+    [InlineData("ms-word:ofv|u|file:///C:/Windows/System32/cmd.exe", false)]
+    [InlineData("ms-word:ofv|u|http://tenant.sharepoint.com/Docs/Plan.docx", false)]
+    [InlineData("javascript:alert(1)", false)]
+    [InlineData("notepad.exe", false)]
+    public void OnlyTheWebViewersAndOwnOfficeHandoffsMayBeLaunched(string url, bool expected) =>
+        Assert.Equal(expected, FilesSource.IsLaunchable(url));
+
     [Fact]
     public async Task RemovedShareAndPreviousAccountActionsNeverLaunchAnything()
     {
@@ -116,10 +135,10 @@ public class FilesSourceTests
         var page = await source.SearchAsync("*", [], 0);
         var key = page.Files[0].Key;
 
-        Assert.Throws<InvalidOperationException>(() => source.Act(key, "share"));
+        Assert.Throws<UserFacingException>(() => source.Act(key, "share"));
         source.Reset();
-        Assert.Throws<InvalidOperationException>(() => source.Act(key, "web"));
-        Assert.Throws<InvalidOperationException>(() => source.Act(key, "copy"));
+        Assert.Throws<UserFacingException>(() => source.Act(key, "web"));
+        Assert.Throws<UserFacingException>(() => source.Act(key, "copy"));
     }
 
     [Fact]
@@ -148,7 +167,7 @@ public class FilesSourceTests
         using var client = new HttpClient(new Handler((_, _) => { requests++; return Task.FromResult(Page()); }));
         using var source = new FilesSource(new Tokens(), client);
         await source.SearchAsync("first", [], 0);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => source.SearchAsync("different", [], 25));
+        await Assert.ThrowsAsync<UserFacingException>(() => source.SearchAsync("different", [], 25));
         await Assert.ThrowsAsync<ArgumentException>(() => source.SearchAsync("*", ["pdf) OR *"], 0));
         Assert.Equal(1, requests);
     }
@@ -175,7 +194,7 @@ public class FilesSourceTests
     {
         using var client = new HttpClient(new Handler((_, _) => Task.FromResult(new HttpResponseMessage(status))));
         using var source = new FilesSource(new Tokens(), client);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => source.SearchAsync("*", [], 0));
+        var error = await Assert.ThrowsAsync<UserFacingException>(() => source.SearchAsync("*", [], 0));
         Assert.Contains(message, error.Message);
     }
 
@@ -206,7 +225,7 @@ public class FilesSourceTests
         using var client = new HttpClient(new Handler((_, _) => Task.FromResult(
             Unauthorized("InvalidAuthenticationToken", "Token eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl\r\nis expired."))));
         using var source = new FilesSource(new Tokens(), client);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => source.SearchAsync("*", [], 0));
+        var error = await Assert.ThrowsAsync<UserFacingException>(() => source.SearchAsync("*", [], 0));
         Assert.Equal("File search returned HTTP 401 (InvalidAuthenticationToken: Token [token] is expired.). " +
             "Try another query or sign in again.", error.Message);
     }
@@ -376,8 +395,17 @@ public class FilesSourceTests
             return Task.FromResult(Json(new { displayName = "Example name" }));
         }, raw: true));
         using var source = new FilesSource(new Tokens(), client);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => source.SearchAsync("*", [], 0));
+        var error = await Assert.ThrowsAsync<UserFacingException>(() => source.SearchAsync("*", [], 0));
         Assert.Contains("account ID", error.Message);
+    }
+
+    [Fact]
+    public async Task UnsupportedSignInReachesFileSearchWithoutBeingReplacedByAGenericError()
+    {
+        using var client = new HttpClient(new Handler((_, _) => throw new InvalidOperationException("Unexpected request.")));
+        using var source = new FilesSource(new Tokens(TokenResource.Graph, new UserFacingException("Use Outlook on the web.")), client);
+        var error = await Assert.ThrowsAsync<UserFacingException>(() => source.SearchAsync("*", [], 0));
+        Assert.Equal("Use Outlook on the web.", FriendlyError.Message(error));
     }
 
     [Fact]
@@ -465,8 +493,8 @@ public class FilesSourceTests
         }, raw: true));
         using var source = new FilesSource(new Tokens(), client);
         var first = await source.SearchAsync("*", [], 0);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => source.SearchAsync("*", [], first.Next));
-        Assert.Contains("expired", Assert.Throws<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<UserFacingException>(() => source.SearchAsync("*", [], first.Next));
+        Assert.Contains("expired", Assert.Throws<UserFacingException>(() =>
             source.Act("https://tenant.sharepoint.com/mine1.docx", "unsupported")).Message);
         var retried = await source.SearchAsync("*", [], first.Next);
         Assert.Equal([0, 1, 1], offsets);
@@ -545,12 +573,12 @@ public class FilesSourceTests
             return await send(request, ct);
         }
     }
-    sealed class Tokens(string? unavailableResource = null) : ITokenProvider
+    sealed class Tokens(string? unavailableResource = null, Exception? failure = null) : ITokenProvider
     {
         public int Invalidations { get; private set; }
         public string Host => "https://outlook.office.com";
         public Task<string> GetTokenAsync(string resource = TokenResource.Outlook) => resource == unavailableResource
-            ? Task.FromException<string>(new InvalidOperationException("Sign-in was cancelled.")) : Task.FromResult("Bearer test-token");
+            ? Task.FromException<string>(failure ?? new InvalidOperationException("Sign-in was cancelled.")) : Task.FromResult("Bearer test-token");
         public void Invalidate(string resource = TokenResource.Outlook) => Invalidations++;
     }
 }

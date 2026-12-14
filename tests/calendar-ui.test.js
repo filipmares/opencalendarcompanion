@@ -318,6 +318,42 @@ test("search honors toggles while loading and uses the complete cached results w
   assert.equal(app.messages.length, loads);
 });
 
+test("partial results remain usable and the warning follows the active calendar or search", async () => {
+  const app = calendar();
+  const reply = async (isPartial) => {
+    const id = app.messages.filter((m) => m.type === "load").at(-1).id;
+    app.receive({ type: "data", id, events, isPartial });
+    await Promise.resolve();
+  };
+  await reply(true);
+  const status = app.get("status");
+  assert.match(status.textContent, /Some results are missing/);
+  assert.equal(countClass(status, "status-spinner"), 0);
+  assert.match(app.get("scroller").textContent, /Team meeting/);
+  app.search("team");
+  await reply(false);
+  assert.equal(status.hidden, true);
+  app.search("");
+  assert.equal(status.hidden, false);
+  app.choose("more", "Refresh");
+  await reply(false);
+  assert.equal(status.hidden, true);
+  app.search("team");
+  await reply(true);
+  assert.match(status.textContent, /Open Outlook/);
+  assert.match(app.get("scroller").textContent, /Team meeting/);
+  app.search("");
+  assert.equal(status.hidden, true);
+});
+
+test("unsupported sign-in guidance is readable without hovering over the status", async () => {
+  const app = calendar();
+  const id = app.messages.find((m) => m.type === "load").id;
+  app.receive({ type: "error", id, userFacing: true, message: "Use Outlook on the web or choose Switch account." });
+  await Promise.resolve();
+  assert.match(app.get("status").textContent, /Switch account/);
+});
+
 test("startup avoids duplicate loads and later refreshes show verification rather than sign-in status", async () => {
   const app = calendar();
   assert.equal(app.messages.filter((m) => m.type === "load").length, 1);

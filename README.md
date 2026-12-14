@@ -28,12 +28,14 @@ This project is an homage to that fantastic app: a small, faithful, open-source 
 
 Files is available from source until a published release includes `OpenFilesCompanion.exe`.
 
-Each app checks GitHub for a new version a few seconds after it starts, and asks before updating. All companion exes ship in the same zip, so updating from any app updates all files in that folder; running companion apps close for the update, then the app that started it reopens. The updater checks that every required executable exists before installing. You can also choose **Check for updates...** from the tray menu or the **...** menu. If the apps are installed in a folder they can't write to (for example Program Files on a managed PC), they don't offer updates; update them by replacing the files. When upgrading manually from Calendar v0.1.x, exit the running apps and extract the new ZIP over your existing Calendar folder to keep its pinned shortcut working.
+Each app checks GitHub for a new version a few seconds after it starts, and asks before updating. All companion exes ship in the same zip, so updating from any app updates all files in that folder; running companion apps close for the update, then the app that started it reopens. The updater checks that every required executable exists before installing, and installs the update only if its executables are signed by this app's publisher - an unsigned release, or one signed by anyone else, is refused and nothing on your PC is changed. You can also choose **Check for updates...** from the tray menu or the **...** menu. If the apps are installed in a folder they can't write to (for example Program Files on a managed PC), they don't offer updates; update them by replacing the files. When upgrading manually from Calendar v0.1.x, exit the running apps and extract the new ZIP over your existing Calendar folder to keep its pinned shortcut working.
 
-IT admins can turn off update checks by setting the `DisableUpdateCheck` DWORD to `1` under `HKLM\Software\Policies\OpenCompanion` (all users) or `HKCU\Software\Policies\OpenCompanion` (one user). **Check for updates...** then says updates are managed by the administrator.
+IT admins can turn off update checks by setting the `DisableUpdateCheck` DWORD to `1` under `HKLM\Software\Policies\OpenCompanion`. **Check for updates...** then says updates are managed by the administrator. Only the machine-wide key is read: a switch the signed-in person can write with one `reg.exe` command would pin a PC to an old build, and send whoever hit it to an administrator who had never set anything.
 
 ## Known issues
 
+- **External sign-in pages.** If your organization redirects Microsoft 365 sign-in to an unsupported provider, the companion stops instead of repeatedly opening Outlook. Use Outlook on the web, or choose **Switch account** from the tray menu. Choose **Sign in...** there to retry after your sign-in setup changes.
+- **Large calendars.** Calendar warns when more pages remain after loading 2,000 events per calendar or 1,000 calendars. Loaded results stay visible. Search covers a longer date range and can reach the limit even when the day view does not. Open Outlook for the complete results.
 - **Duplicate taskbar button after updating to v0.7.0+.** Pins from v0.6.0 or earlier lack the stable `AppUserModelID` added in v0.7.0, so clicking one opens a second taskbar button and the popup may not open next to it. **Fix once:** start the app, right-click the old pin and choose **Unpin from taskbar**, then right-click the running app's button and choose **Pin to taskbar**. Repeat for each pinned app (Calendar, People, Files); new pins survive folder-renaming updates.
 
 ## Features
@@ -116,6 +118,40 @@ The WebView2 profile (cookies, sign-in state) is stored separately in `%LOCALAPP
 - Some sign-in or Conditional Access scenarios may not complete promptly. The app shows sign-in when silent sign-in stalls, and reports when a requested service's token cannot be obtained.
 - People photos load asynchronously; some people may have no photo. Recent people can take longer to load than Top or Search.
 
+### What this means for your organization
+
+Worth reading before installing this on a managed device, and worth mentioning to whoever looks after
+your Microsoft 365 tenant. None of this is a secret or a trick; it's the design, written down.
+
+- **It signs in as Outlook on the web, not as a registered app.** There is no enterprise application in
+  Entra ID for this, no consent grant, and nothing for an admin to approve, block, or revoke. That is what
+  makes it work without a tenant registration, and it is also why app-based Conditional Access policies,
+  consent grants and sign-in reviews have nothing to distinguish it from the real Outlook on the web.
+  An admin revoking the user's sessions does end this one, once the captured access token expires, which
+  is about an hour; there is no app consent for them to withdraw instead.
+- **The token it uses is the one Outlook itself uses**, not a narrow calendar-only permission. That's why the
+  People app can read your org chart and the Files app can rank files by who edited them, without a second
+  sign-in. Each can see no more than the signed-in user can in Outlook on the web.
+- **The session lives in its own WebView2 profile** under `%LOCALAPPDATA%`, not in your Edge profile. Nothing
+  that watches the browser sees this one: no browser DLP, no extension, and none of the Intune MAM protection
+  that applies to Edge or Outlook. The folder holds your sign-in state until you switch accounts or delete it.
+- **Tokens stay in memory** and the sign-in state stays in that per-user folder. There is no telemetry: the
+  app contacts Microsoft for your data, and GitHub once at startup and once when you ask, to check for a new
+  release.
+- **What the app will not do with a token.** It only accepts one whose audience names the service it is
+  going to, from a page it loaded itself at an address it chose, for the tenant that first signed in; it
+  refuses an off-origin `nextLink`, a cleartext meeting link, and a window it was not asked to open. The
+  popup's bridge - the one thing that can shell-open a URL, write the clipboard or start an update - only
+  listens to the interface the app embeds.
+- **The interface loads nothing from the network.** All three windows carry the same content policy: only
+  the files that ship with the app, no script or style from anywhere else, no inline script, no inline
+  style attribute, no form action. Text from other people - subjects, names, file names - is data for the
+  page's own DOM, never a document the page treats as its own.
+
+If your organization forbids unmanaged access to mail, or requires that every client be registered and
+auditable, this app does not fit that policy, and it is not trying to evade it: install it knowing that, or
+don't install it.
+
 ## Requirements
 
 - Windows 10 or 11
@@ -147,6 +183,8 @@ dotnet publish src\OpenCalendarCompanion -c Release -r win-x64 --self-contained
 
 Signing runs only when `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID` are all set; otherwise the release is built unsigned. The optional repository variables `SIGNING_ENDPOINT`, `SIGNING_ACCOUNT`, and `SIGNING_PROFILE` override the Trusted Signing endpoint, account, and certificate profile.
 
+The workflow then asks Windows whether each executable actually verifies, rather than trusting that the signing step ran, because an unsigned release is not one that is missing a nicety: the apps refuse to update to it. The fact is written on the release page and not only into a log, since the person it will confuse is the one downloading the zip.
+
 ### Developing the UI
 
 The UI is plain HTML, CSS, and JavaScript with no build step. Open it in any browser with built-in demo data:
@@ -161,8 +199,46 @@ Environment variables for debugging:
 
 | Variable | Effect |
 |---|---|
-| `OCC_DEVTOOLS=1` | Enables WebView2 DevTools (F12) in the popup |
-| `OCC_PIN=1` | Keeps the popup open when it loses focus, and skips the automatic update check |
+| `OCC_DEVTOOLS=1` | Enables WebView2 DevTools (F12) in the popup and writes a [diagnostic log](#when-it-misbehaves) |
+| `OCC_PIN=1` | Keeps the popup open when it loses focus |
+| `OCC_ALLOW_UNSIGNED_UPDATES=1` | Lets an update install an executable that is not signed, **only** for a check you started from the tray menu or the **...** menu |
+
+No environment variable affects whether update checks happen at all. The silent background check is skipped
+only while a debugger is attached; **Check for updates...** always works. `OCC_ALLOW_UNSIGNED_UPDATES` exists
+for whoever is building a release and has no signing credentials to test with, which is why it needs a person
+at the screen: a background check never reads it. A release that needs it set in order to install is a release
+that should not have been published.
+
+### When it misbehaves
+
+Some problems only happen once, on a real account, and a description of one is worth much less than a
+record of it. Each app can write that record to a file:
+
+```
+%LOCALAPPDATA%\OpenCalendarCompanion\diagnostics\trace.log
+```
+
+To turn it on, set `OCC_DEVTOOLS=1`, or - in a released build, with no shell involved - create an empty
+file named `diagnostics.on` in `%LOCALAPPDATA%\OpenCalendarCompanion`, `OpenPeopleCompanion` or
+`OpenFilesCompanion`. It takes effect in the session that is already running, so you do not have to restart
+and hope the problem repeats. The file then records the Microsoft origins your account used, which ones the
+app refused, and your tenant identifier. It never records a token, a meeting, or a name, and the app stops
+growing it at 2 MB. Attaching it to a [report](SECURITY.md) tells more than any description could.
+
+When the question is not what went wrong but whether something happened at all - *does Outlook on the web
+ever call this service?* - create `diagnostics.probe` in that same folder instead. Then every request the
+app is told about gets a line, including ones that carry no credentials: a request without a header leaves
+no trace in the ordinary log, so a request that never happened and a request the app could not read a
+token from look identical there. The probe records the host and the first path segment and nothing else -
+never an address inside a URL or a query string, which is where other people's names would be. It is
+chatty, so delete the file once you have your answer.
+
+## Security
+
+Found a way to get a token, a session, someone else's calendar, or code onto a machine running this?
+[SECURITY.md](SECURITY.md) says how to tell me privately and what I treat as most serious. For how the
+sign-in works and what that means for a tenant, see
+[What this means for your organization](#what-this-means-for-your-organization).
 
 ## License
 
