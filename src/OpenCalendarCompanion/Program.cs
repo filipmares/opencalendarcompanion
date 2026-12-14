@@ -16,6 +16,7 @@ static class Program
         CompanionApp.Run(app, (popup, tokens) =>
         {
             var source = new OutlookRestSource(tokens);
+            popup.SettingsRequested = () => popup.Post(new { type = "settings" });
             popup.AppMessage = async (type, m) =>
             {
                 switch (type)

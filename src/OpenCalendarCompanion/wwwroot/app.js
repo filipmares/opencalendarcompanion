@@ -24,6 +24,33 @@ function load(start, end) {
   });
 }
 
+function applyDock(m) {
+  const wasTop = state.dock.side === "top";
+  state.dock = { side: m.side || "", autoHide: m.autoHide === true, compact: m.compact === true };
+  if (!(state.dock.side === "top" && state.dock.compact)) {
+    state.peeking = false;
+    clearTimeout(unpeekTimer);
+  }
+  document.body?.classList?.toggle("dock-top", state.dock.side === "top");
+  const miniChanged = updateMini();
+  $("dock").setAttribute("aria-pressed", String(!!state.dock.side));
+  const label = state.dock.side ? "Undock" : "Dock as sidebar";
+  $("dock").title = label;
+  $("dock").setAttribute("aria-label", label);
+  if (wasTop !== (state.dock.side === "top")) state.savedScroll = null;
+  if (wasTop !== (state.dock.side === "top") || miniChanged) render(true);
+  if (state.settingsOpen) renderSettings();
+  if (!$("menu").hidden && state.menuKind === "more") renderMoreMenu(false);
+}
+
+function applyTheme(theme) {
+  state.theme = theme;
+  document.documentElement.dataset.theme = theme;
+  updateSnow();
+  render();
+  if (state.settingsOpen) renderSettings();
+}
+
 if (host) {
   host.addEventListener("message", (e) => {
     const m = e.data;
@@ -40,24 +67,18 @@ if (host) {
       refresh(true);
       state.lastTick = Date.now();
     } else if (m.type === "dock") {
-      const wasTop = state.dock.side === "top", wasMini = state.mini;
-      state.dock = { side: m.side || "", autoHide: m.autoHide === true, compact: m.compact === true };
-      document.body?.classList.toggle("dock-top", state.dock.side === "top");
-      updateMini();
-      $("dock").setAttribute("aria-pressed", String(!!state.dock.side));
-      const label = state.dock.side ? "Undock" : "Dock as sidebar";
-      $("dock").title = label;
-      $("dock").setAttribute("aria-label", label);
-      if (wasTop !== (state.dock.side === "top") || wasMini !== state.mini) render(true);
+      applyDock(m);
     } else if (m.type === "theme") {
-      state.theme = m.theme;
-      document.documentElement.dataset.theme = m.theme;
-      updateSnow();
-      render();
+      applyTheme(m.theme);
     } else if (m.type === "teamsAvailable") {
       state.teamsAvailable = m.available === true;
+      if (state.settingsOpen) renderSettings();
     } else if (m.type === "keepOpenChanged") {
       setKeepOpen(m.on, false);
+    } else if (m.type === "settings") {
+      clearTimeout(unpeekTimer);
+      if (needsPeek()) peek(() => showSettings(true));
+      else showSettings(true);
     }
   });
 }
@@ -130,7 +151,7 @@ function h(tag, props, ...kids) {
     else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
     else el.setAttribute(k, v);
   }
-  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid);
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid);
   return el;
 }
 const ICONS = {
@@ -138,7 +159,21 @@ const ICONS = {
   recur: "M14.6 4.9A6.5 6.5 0 0 0 3.6 8.4a.5.5 0 1 0 .98.2A5.5 5.5 0 0 1 13.9 5.6H12a.5.5 0 0 0 0 1h3a.5.5 0 0 0 .5-.5v-3a.5.5 0 0 0-1 0v1.8Zm-9.2 10.2a6.5 6.5 0 0 0 11-3.5.5.5 0 1 0-.98-.2 5.5 5.5 0 0 1-9.32 3H8a.5.5 0 0 0 0-1H5a.5.5 0 0 0-.5.5v3a.5.5 0 0 0 1 0v-1.8Z",
   chevL: "M12.35 15.85a.5.5 0 0 1-.7 0L6.15 10.35a.5.5 0 0 1 0-.7l5.5-5.5a.5.5 0 0 1 .7.7L7.21 10l5.14 5.15a.5.5 0 0 1 0 .7Z",
   chevR: "M7.65 4.15a.5.5 0 0 1 .7 0l5.5 5.5a.5.5 0 0 1 0 .7l-5.5 5.5a.5.5 0 0 1-.7-.7L12.79 10 7.65 4.85a.5.5 0 0 1 0-.7Z",
+  chevD: "M15.85 7.65a.5.5 0 0 0-.7 0L10 12.79 4.85 7.65a.5.5 0 1 0-.7.7l5.5 5.5c.2.2.5.2.7 0l5.5-5.5a.5.5 0 0 0 0-.7Z",
   lock: "M10 2a3 3 0 0 0-3 3v2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-1V5a3 3 0 0 0-3-3Zm2 5H8V5a2 2 0 1 1 4 0v2Z",
+  ext: "M6.5 4A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16h7a2.5 2.5 0 0 0 2.5-2.5V11a.5.5 0 0 0-1 0v2.5c0 .83-.67 1.5-1.5 1.5h-7A1.5 1.5 0 0 1 5 13.5v-7C5 5.67 5.67 5 6.5 5H9a.5.5 0 0 0 0-1H6.5Zm4.5.5a.5.5 0 0 1 .5-.5h4a.5.5 0 0 1 .5.5v4a.5.5 0 0 1-1 0V5.71l-4.65 4.64a.5.5 0 0 1-.7-.7L14.29 5H11.5a.5.5 0 0 1-.5-.5Z",
+  pin: "M12.1 2.4a1.5 1.5 0 0 1 2.12 0l3.38 3.38a1.5 1.5 0 0 1 0 2.12l-2.6 2.6-.72 3.1a1 1 0 0 1-1.68.48l-2.4-2.4-4.35 4.35a.5.5 0 0 1-.7-.7l4.35-4.35-2.4-2.4a1 1 0 0 1 .48-1.68l3.1-.72 2.42-3.78Z",
+  dock: "M4.5 3A2.5 2.5 0 0 0 2 5.5v9A2.5 2.5 0 0 0 4.5 17h11a2.5 2.5 0 0 0 2.5-2.5v-9A2.5 2.5 0 0 0 15.5 3h-11ZM3 5.5C3 4.67 3.67 4 4.5 4H12v12H4.5A1.5 1.5 0 0 1 3 14.5v-9ZM13 16V4h2.5c.83 0 1.5.67 1.5 1.5v9c0 .83-.67 1.5-1.5 1.5H13Z",
+  dockLeft: "M4.5 3A2.5 2.5 0 0 0 2 5.5v9A2.5 2.5 0 0 0 4.5 17h11a2.5 2.5 0 0 0 2.5-2.5v-9A2.5 2.5 0 0 0 15.5 3h-11ZM7 4v12H4.5A1.5 1.5 0 0 1 3 14.5v-9C3 4.67 3.67 4 4.5 4H7Zm1 0h7.5c.83 0 1.5.67 1.5 1.5v9c0 .83-.67 1.5-1.5 1.5H8V4Z",
+  dockTop: "M4.5 3A2.5 2.5 0 0 0 2 5.5v9A2.5 2.5 0 0 0 4.5 17h11a2.5 2.5 0 0 0 2.5-2.5v-9A2.5 2.5 0 0 0 15.5 3h-11ZM3 8h14v6.5c0 .83-.67 1.5-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5V8Zm1.5-4h11c.83 0 1.5.67 1.5 1.5V7H3V5.5C3 4.67 3.67 4 4.5 4Z",
+  popup: "M5.5 3A2.5 2.5 0 0 0 3 5.5v9A2.5 2.5 0 0 0 5.5 17h9a2.5 2.5 0 0 0 2.5-2.5v-9A2.5 2.5 0 0 0 14.5 3h-9ZM4 5.5C4 4.67 4.67 4 5.5 4h9c.83 0 1.5.67 1.5 1.5v9c0 .83-.67 1.5-1.5 1.5h-9A1.5 1.5 0 0 1 4 14.5v-9Z",
+  gear: "M8.68 2.2a1.5 1.5 0 0 1 2.64 0l.48.88a1.5 1.5 0 0 0 1.85.68l.95-.33a1.5 1.5 0 0 1 1.87 1.87l-.33.95a1.5 1.5 0 0 0 .68 1.85l.88.48a1.5 1.5 0 0 1 0 2.64l-.88.48a1.5 1.5 0 0 0-.68 1.85l.33.95a1.5 1.5 0 0 1-1.87 1.87l-.95-.33a1.5 1.5 0 0 0-1.85.68l-.48.88a1.5 1.5 0 0 1-2.64 0l-.48-.88a1.5 1.5 0 0 0-1.85-.68l-.95.33a1.5 1.5 0 0 1-1.87-1.87l.33-.95a1.5 1.5 0 0 0-.68-1.85l-.88-.48a1.5 1.5 0 0 1 0-2.64l.88-.48a1.5 1.5 0 0 0 .68-1.85l-.33-.95A1.5 1.5 0 0 1 5.4 3.43l.95.33a1.5 1.5 0 0 0 1.85-.68l.48-.88ZM10 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z",
+  update: "M10 3a.5.5 0 0 1 .5.5v8.79l2.65-2.64a.5.5 0 0 1 .7.7l-3.5 3.5a.5.5 0 0 1-.7 0l-3.5-3.5a.5.5 0 1 1 .7-.7L9.5 12.29V3.5A.5.5 0 0 1 10 3ZM4 15.5a.5.5 0 0 1 .5-.5h11a.5.5 0 0 1 0 1h-11a.5.5 0 0 1-.5-.5Z",
+  info: "M10 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm0 1a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm0 3a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8Zm0 3.25a.5.5 0 0 0-.5.5v4a.5.5 0 0 0 1 0v-4a.5.5 0 0 0-.5-.5Z",
+  cal: "M5.5 3A2.5 2.5 0 0 0 3 5.5v9A2.5 2.5 0 0 0 5.5 17h9a2.5 2.5 0 0 0 2.5-2.5v-9A2.5 2.5 0 0 0 14.5 3h-9ZM4 7h12v7.5c0 .83-.67 1.5-1.5 1.5h-9A1.5 1.5 0 0 1 4 14.5V7Z",
+  sliders: "M3 5.5a.5.5 0 0 1 .5-.5h3.1a2 2 0 0 1 3.8 0h6.1a.5.5 0 0 1 0 1h-6.1a2 2 0 0 1-3.8 0H3.5a.5.5 0 0 1-.5-.5Zm0 4.5a.5.5 0 0 1 .5-.5h8.1a2 2 0 0 1 3.8 0h1.1a.5.5 0 0 1 0 1h-1.1a2 2 0 0 1-3.8 0H3.5a.5.5 0 0 1-.5-.5Zm.5 4a.5.5 0 0 0 0 1h2.1a2 2 0 0 0 3.8 0h7.1a.5.5 0 0 0 0-1H9.4a2 2 0 0 0-3.8 0H3.5Z",
+  palette: "M10 2a8 8 0 1 0 0 16 1.5 1.5 0 0 0 1.4-2.05 1.5 1.5 0 0 1 1.4-2.05h1.7A3.5 3.5 0 0 0 18 10.4C18 5.76 14.42 2 10 2ZM6.5 9a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm2-3a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm3.5 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm2.5 3a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z",
+  check: "M15.85 5.65a.5.5 0 0 1 0 .7l-7.25 7.25a.5.5 0 0 1-.7 0L4.15 9.85a.5.5 0 1 1 .7-.7l3.4 3.4 6.9-6.9a.5.5 0 0 1 .7 0Z",
 };
 function icon(name, cls) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -183,6 +218,11 @@ const state = {
   lastShown: Date.now(),
   dock: { side: "", autoHide: false, compact: false }, // sidebar mode, set by the host
   mini: false, // the compact one-row top bar is showing (not peeking open)
+  settingsOpen: false,
+  expandedSettings: new Set(),
+  savedScroll: null,
+  menuKind: null,       // null | "simple" | "more"
+  moreSub: null,        // null | "docking"
 };
 
 function parseEvent(e) {
@@ -218,7 +258,11 @@ async function ensure(force = false) {
     state.range = range;
     state.events = data.events.map(parseEvent);
     state.categories = data.categories || {};
-    if (Array.isArray(data.calendars) && data.calendars.length) state.calendars = data.calendars;
+    if (Array.isArray(data.calendars) && data.calendars.length) {
+      state.calendars = data.calendars;
+      if (state.calendars.length <= 1) state.expandedSettings.delete("calendars");
+      if (state.settingsOpen) renderSettings();
+    }
     state.loadedAt = Date.now();
     showStatus(null);
     const failed = data.failedCalendars || [];
@@ -274,6 +318,7 @@ function setWeekStartsMonday(monday) {
   localStorage.setItem("showWeekNumbers", String(state.showWeekNumbers));
   render(false);
   if (!$("monthPicker").hidden) renderPicker();
+  if (state.settingsOpen) renderSettings();
   ensure();
 }
 
@@ -283,6 +328,7 @@ function toggleWeekNumbers() {
   localStorage.setItem("showWeekNumbers", String(state.showWeekNumbers));
   renderWeek();
   if (!$("monthPicker").hidden) renderPicker();
+  if (state.settingsOpen) renderSettings();
 }
 
 const isWeekend = (d) => d.getDay() === 0 || d.getDay() === 6;
@@ -297,6 +343,7 @@ function toggleWeekends() {
   state.showWeekends = !state.showWeekends;
   localStorage.setItem("showWeekends", String(state.showWeekends));
   renderWeek();
+  if (state.settingsOpen) renderSettings();
 }
 
 // Viva Insights books focus, break, catch-up and learning time on your own calendar. Their subjects are
@@ -822,12 +869,15 @@ function openEvent(ev) {
 function setOpener(opener) {
   state.opener = opener;
   localStorage.setItem("appointmentOpener", opener);
+  if (state.settingsOpen) renderSettings(`opener-${opener}`);
 }
 function setKeepOpen(on, notifyHost = true) {
   state.keepOpen = on;
   try { localStorage.setItem("keepOpen", String(on)); }
   catch (err) { console.error(err); toast("Couldn't save Keep open setting."); }
   if (notifyHost) send({ type: "keepOpen", on });
+  if (state.settingsOpen) renderSettings();
+  if (!$("menu").hidden && state.menuKind === "more") renderMoreMenu(false);
 }
 function toggleKeepOpen() { setKeepOpen(!state.keepOpen); }
 
@@ -841,6 +891,7 @@ function toggleAllDay() {
     toast("Couldn't save all-day event visibility.");
   }
   render();
+  if (state.settingsOpen) renderSettings();
 }
 
 function toggleFocusTime() {
@@ -853,6 +904,7 @@ function toggleFocusTime() {
     toast("Couldn't save focus and break time visibility.");
   }
   render();
+  if (state.settingsOpen) renderSettings();
 }
 
 function toggleCalendar(id) {
@@ -861,20 +913,255 @@ function toggleCalendar(id) {
   try { localStorage.setItem("extraCalendars", JSON.stringify([...next])); }
   catch (err) { console.error(err); toast("Couldn't save calendar selection."); return; }
   state.extraCalendars = next;
+  if (state.settingsOpen) renderSettings();
   ensure(true);
 }
-function calendarsMenu(x, y) {
-  showMenu(x, y, state.calendars.map((c) => c.isDefault
-    ? [`${c.name} (default)`, null, { role: "menuitemcheckbox", "aria-checked": "true" }]
-    : [c.name, () => toggleCalendar(c.id),
-      { role: "menuitemcheckbox", "aria-checked": String(state.extraCalendars.has(c.id)) }]));
+
+const setDock = (side, autoHide = state.dock.autoHide) => send({ type: "dock", side, autoHide });
+const setDockCompact = (on) => send({ type: "dockCompact", on });
+const setTheme = (theme) => send({ type: "theme", theme });
+
+// ---------- settings summaries & in-app Settings view ----------
+const THEME_NAMES = { system: "Match Windows", light: "Light", dark: "Dark", christmas: "Christmas", pride: "Pride" };
+const OPENER_NAMES = { web: "Outlook Web", classic: "Outlook Classic", teams: "Microsoft Teams" };
+
+function dockShort() {
+  if (!state.dock.side) return "Popup";
+  return { left: "Left", right: "Right", top: state.dock.compact ? "Top · Compact" : "Top" }[state.dock.side] || "Popup";
 }
-function themeMenu(x, y) {
-  showMenu(x, y, [
-    ["system", "Match Windows"], ["light", "Light"], ["dark", "Dark"],
-    ["christmas", "Christmas"], ["pride", "Pride"],
-  ].map(([t, label]) =>
-    [label, () => send({ type: "theme", theme: t }), { role: "menuitemradio", "aria-checked": String(state.theme === t) }]));
+function dockSummary() {
+  if (!state.dock.side) return state.keepOpen ? "Floating popup · Kept open" : "Floating popup";
+  const side = { left: "Docked left", right: "Docked right", top: "Docked top" }[state.dock.side];
+  const mods = [state.dock.side === "top" && state.dock.compact && "Compact", state.dock.autoHide && "Auto-hide"].filter(Boolean);
+  return mods.length ? `${side} · ${mods.join(" · ")}` : side;
+}
+function calendarsSummary() {
+  const selected = state.calendars.filter((c) => c.isDefault || state.extraCalendars.has(c.id)).length;
+  return selected === state.calendars.length
+    ? `All ${state.calendars.length} calendars selected`
+    : `${selected} of ${state.calendars.length} selected`;
+}
+function displaySummary() {
+  const parts = [];
+  if (state.showAllDay) parts.push("All-day");
+  if (state.showFocusTime) parts.push("Focus");
+  parts.push(state.showWeekends ? (state.weekStartsMonday ? "Mon–Sun" : "Sun–Sat") : "Mon–Fri");
+  if (state.showWeekNumbers) parts.push("ISO weeks");
+  return parts.join(" · ");
+}
+
+function showSettings(on, returnFocus = true) {
+  hideMenu();
+  hideTooltip();
+  const picker = $("monthPicker");
+  if (on && picker && !picker.hidden) {
+    picker.hidden = true;
+    $("dateHeading")?.setAttribute("aria-expanded", "false");
+  }
+  const scroller = $("scroller");
+  if (on && !state.settingsOpen && scroller) {
+    state.savedScroll = { top: scroller.scrollTop || 0, left: scroller.scrollLeft || 0 };
+  }
+  const wasOpen = state.settingsOpen;
+  state.settingsOpen = !!on;
+  if (on) state.expandedSettings = new Set();
+  document.body?.classList?.toggle("settings-open", state.settingsOpen);
+  const el = $("settingsView");
+  if (el) el.hidden = !state.settingsOpen;
+  if (state.settingsOpen) {
+    renderSettings();
+    el?.querySelector?.("button")?.focus();
+  } else {
+    const saved = state.savedScroll;
+    state.savedScroll = null;
+    render(!saved);
+    if (scroller && saved) {
+      scroller.scrollTop = saved.top;
+      scroller.scrollLeft = saved.left;
+    }
+    if (wasOpen && returnFocus) $("more")?.focus();
+  }
+}
+
+function toggleSettingGroup(id) {
+  const opening = !state.expandedSettings.has(id);
+  opening ? state.expandedSettings.add(id) : state.expandedSettings.delete(id);
+  renderSettings();
+  if (opening && typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+      $("settingsView")?.querySelector?.(`[data-exp="${id}"]`)?.scrollIntoView?.({
+        behavior: reduced ? "auto" : "smooth", block: "nearest",
+      });
+    });
+  }
+}
+
+function findButton(root, predicate) {
+  for (const child of root?.children || []) {
+    if (typeof child !== "object") continue;
+    if (child.tagName === "BUTTON" && predicate(child)) return child;
+    const found = findButton(child, predicate);
+    if (found) return found;
+  }
+}
+
+function renderSettings(focusKey = null) {
+  const el = $("settingsView");
+  if (!el || !state.settingsOpen) return;
+  const active = typeof document.activeElement === "object" ? document.activeElement : null;
+  const focusedCalId = !focusKey && active?.getAttribute?.("data-cal-id");
+  const focused = focusKey || active?.getAttribute?.("data-setting");
+
+  const exp = (id, ic, title, subtitle, body) => {
+    const open = state.expandedSettings.has(id);
+    return h("div", { class: "exp-card", "data-exp": id },
+      h("button", { class: "exp-trigger", type: "button", "data-setting": `exp-${id}`,
+        "aria-expanded": String(open), onclick: () => toggleSettingGroup(id) },
+        h("span", { class: "exp-ico", "aria-hidden": "true" }, icon(ic)),
+        h("span", { class: "exp-meta" },
+          h("span", { class: "exp-title" }, title),
+          h("span", { class: "exp-sub" }, subtitle)),
+        icon("chevD", "exp-chev")),
+      open ? h("div", { class: "exp-body" }, body) : null);
+  };
+
+  const switchRow = (key, label, hint, checked, onclick, extraCls = "") =>
+    h("button", { class: "exp-row interactive" + (extraCls ? " " + extraCls : ""), type: "button",
+      role: "switch", "aria-checked": String(checked), "data-setting": key, onclick },
+      hint ? h("span", { class: "exp-row-text" }, h("span", null, label), h("span", { class: "exp-hint" }, hint))
+        : h("span", null, label),
+      h("span", { class: "sw" + (checked ? " on" : ""), "aria-hidden": "true" }));
+
+  const stack = h("div", { class: "exp-stack" });
+
+  // 1. Calendars (shown only when the mailbox has additional calendars)
+  if (state.calendars.length > 1) {
+    stack.append(exp("calendars", "cal", "Calendars", calendarsSummary(),
+      state.calendars.map((c) => {
+        const checked = c.isDefault || state.extraCalendars.has(c.id);
+        return h("button", { class: "exp-row interactive", type: "button", role: "checkbox",
+          "aria-checked": String(checked), "data-cal-id": c.id,
+          disabled: c.isDefault, onclick: c.isDefault ? null : () => toggleCalendar(c.id) },
+          h("span", { class: "exp-row-lead" },
+            h("span", { class: "cal-swatch", style: { background: calendarColor(c) || DEFAULT_COLOR }, "aria-hidden": "true" }),
+            h("span", null, c.isDefault ? `${c.name} (default)` : c.name)),
+          h("span", { class: "chk-box" + (checked ? " on" : ""), "aria-hidden": "true" }, checked ? icon("check") : null));
+      })));
+  }
+
+  // 2. Display & week
+  stack.append(exp("display", "sliders", "Display & week", displaySummary(), [
+    switchRow("all-day", "Show all-day events", null, state.showAllDay, toggleAllDay),
+    switchRow("focus-time", "Show focus & break time", "Viva Insights scheduled blocks", state.showFocusTime, toggleFocusTime),
+    switchRow("weekends", "Show weekends", null, state.showWeekends, toggleWeekends),
+    h("div", { class: "exp-row" },
+      h("span", null, "Week starts on"),
+      h("div", { class: "seg-bar week-seg", role: "group", "aria-label": "Week starts on" },
+        h("button", { type: "button", "data-setting": "week-sun", "aria-pressed": String(!state.weekStartsMonday),
+          onclick: () => setWeekStartsMonday(false) }, "Sun"),
+        h("button", { type: "button", "data-setting": "week-mon", "aria-pressed": String(state.weekStartsMonday),
+          onclick: () => setWeekStartsMonday(true) }, "Mon"))),
+    state.weekStartsMonday
+      ? switchRow("iso-weeks", "Show ISO week numbers", "Shown on week strip and month picker",
+        state.showWeekNumbers, toggleWeekNumbers, "nested") : null,
+  ]));
+
+  // 3. Window & docking (mini-monitor placement diagrams + contextual behavior)
+  const dockCard = (val, label, cls) => h("button", {
+    class: "dock-diag-btn", type: "button", "data-setting": `dock-${cls}`,
+    "aria-pressed": String(state.dock.side === val), onclick: () => setDock(val),
+  },
+    h("span", { class: "mini-screen", "aria-hidden": "true" },
+      h("span", { class: `mini-win ${cls}` }), h("span", { class: "mini-taskbar" })),
+    h("span", null, label));
+
+  stack.append(exp("window", "dock", "Window & docking", dockSummary(), [
+    h("div", { class: "exp-block" },
+      h("span", { class: "exp-block-label" }, "Placement"),
+      h("div", { class: "dock-diagram-grid", role: "group", "aria-label": "Window placement" },
+        dockCard("", "Floating popup", "popup"),
+        dockCard("right", "Dock right", "right"),
+        dockCard("left", "Dock left", "left"),
+        dockCard("top", "Dock top", "top"))),
+    !state.dock.side
+      ? switchRow("keep-open", "Keep popup open", "Stay visible when clicking away", state.keepOpen, toggleKeepOpen)
+      : [
+          state.dock.side === "top"
+            ? switchRow("dock-compact", "Compact top bar", "Single 48 px row; peeks open for menus",
+              state.dock.compact, () => setDockCompact(!state.dock.compact), "nested") : null,
+          switchRow("dock-autohide", "Auto-hide at screen edge", "Slide open when hovering the edge",
+            state.dock.autoHide, () => setDock(state.dock.side, !state.dock.autoHide), "nested"),
+        ],
+  ]));
+
+  // 4. App & appearance (opener radio rows + visual theme swatches)
+  const currentOpener = eventOpener();
+  const openers = [
+    ["web", "Outlook Web", "Opens in your default browser"],
+    ["classic", "Outlook Classic", "Falls back to web if appointment isn't found"],
+    state.teamsAvailable && ["teams", "Microsoft Teams", "Opens in the desktop Teams app"],
+  ].filter(Boolean);
+  const onOpenerKey = (e) => {
+    const dir = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;
+    if (!dir) return;
+    e.preventDefault();
+    const cur = openers.findIndex(([v]) => v === currentOpener);
+    const next = openers[(Math.max(0, cur) + dir + openers.length) % openers.length][0];
+    setOpener(next);
+  };
+
+  const themeTile = (val, label, bg, b1, b2, stripe) => h("button", {
+    class: "theme-card", type: "button", "data-setting": `theme-${val}`,
+    "aria-pressed": String(state.theme === val), onclick: () => setTheme(val),
+  },
+    h("span", { class: "theme-preview", style: { background: bg }, "aria-hidden": "true" },
+      stripe ? h("span", { class: "tp-stripe", style: { background: stripe } }) : null,
+      h("span", { class: "tp-b1", style: { background: b1 } }),
+      h("span", { class: "tp-b2", style: { background: b2 } })),
+    h("span", null, label));
+
+  stack.append(exp("app", "palette", "App & appearance",
+    `${OPENER_NAMES[currentOpener] || "Outlook Web"} · ${THEME_NAMES[state.theme] || "Match Windows"}`, [
+      h("div", { class: "exp-block compact-bottom" },
+        h("span", { class: "exp-block-label" }, "Open events in")),
+      h("div", { role: "radiogroup", "aria-label": "Open events in", onkeydown: onOpenerKey },
+        openers.map(([val, label, hint], idx) =>
+          h("button", { class: "exp-row interactive" + (idx === 0 ? " after-label" : ""), type: "button",
+            role: "radio", "aria-checked": String(currentOpener === val),
+            tabindex: currentOpener === val ? "0" : "-1", "data-setting": `opener-${val}`,
+            onclick: () => setOpener(val) },
+            h("span", { class: "exp-row-text" }, h("span", null, label), h("span", { class: "exp-hint" }, hint)),
+            h("span", { class: "radio-dot" + (currentOpener === val ? " on" : ""), "aria-hidden": "true" })))),
+      h("div", { class: "exp-block" },
+        h("span", { class: "exp-block-label" }, "Theme"),
+        h("div", { class: "theme-grid", role: "group", "aria-label": "Theme" },
+          themeTile("system", "Match Windows", "linear-gradient(135deg,#f5f5f5 50%,#292929 50%)", "#479ef5", "#888"),
+          themeTile("light", "Light", "#f5f5f5", "#0f6cbd", "#888"),
+          themeTile("dark", "Dark", "#292929", "#479ef5", "#adadad"),
+          themeTile("christmas", "Christmas", "#10261a", "#e5484d", "#a7c1ad", "repeating-linear-gradient(135deg,#e5484d 0 6px,#fff 6px 12px)"),
+          themeTile("pride", "Pride", "#292929", "#479ef5", "#adadad", "linear-gradient(90deg,#e40303,#ff8c00,#ffed00,#008026,#24408e,#732982)"))),
+    ]));
+
+  const firstExp = state.calendars.length > 1 ? "exp-calendars" : "exp-display";
+  el.replaceChildren(
+    h("div", { class: "sp-header" },
+      h("div", { class: "sp-header-left" },
+        h("button", { class: "sp-back", type: "button", title: "Back to calendar", "aria-label": "Back to calendar",
+          "data-setting": "back", onclick: () => showSettings(false) }, icon("chevL")),
+        h("h1", null, "Settings")),
+      state.expandedSettings.size > 0
+        ? h("button", { class: "sp-collapse", type: "button", "data-setting": "collapse-all",
+          onclick: () => { state.expandedSettings = new Set(); renderSettings(firstExp); } }, "Collapse all") : null),
+    stack);
+
+  if (focusedCalId) {
+    (findButton(el, (b) => b.getAttribute?.("data-cal-id") === focusedCalId)
+      || findButton(el, (b) => b.getAttribute?.("data-setting") === "exp-calendars")
+      || findButton(el, (b) => b.getAttribute?.("data-setting") === "back"))?.focus();
+  } else if (focused) {
+    findButton(el, (b) => b.getAttribute?.("data-setting") === focused)?.focus();
+  }
 }
 
 function toast(text) {
@@ -885,12 +1172,7 @@ function toast(text) {
   toast.t = setTimeout(() => (el.hidden = true), 2000);
 }
 
-function showMenu(x, y, items) {
-  hideTooltip();
-  const el = $("menu");
-  el.replaceChildren(...items.filter(Boolean).map((it) => it === "-" ? h("hr") :
-    h("button", { role: "menuitem", ...it[2], disabled: !it[1],
-      onclick: it[1] && (() => { hideMenu(); it[1](); }) }, it[0])));
+function positionMenu(el, x, y) {
   el.hidden = false;
   el.scrollTop = 0;
   el.style.left = "0px";
@@ -898,9 +1180,90 @@ function showMenu(x, y, items) {
   const r = el.getBoundingClientRect();
   el.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + "px";
   el.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + "px";
+}
+
+function showMenu(x, y, items) {
+  hideTooltip();
+  state.menuKind = "simple";
+  state.moreSub = null;
+  const el = $("menu");
+  el.className = "menu";
+  $("more")?.setAttribute("aria-expanded", "false");
+  el.replaceChildren(...items.filter(Boolean).map((it) => it === "-" ? h("hr") :
+    h("button", { role: "menuitem", ...it[2], disabled: !it[1],
+      onclick: it[1] && (() => { hideMenu(); it[1](); }) }, it[0])));
+  positionMenu(el, x, y);
   el.querySelector("button")?.focus();
 }
-function hideMenu() { $("menu").hidden = true; }
+
+function renderMoreMenu(focus = true) {
+  hideTooltip();
+  const wanted = typeof focus === "string" ? focus
+    : !focus && typeof document.activeElement === "object" && document.activeElement?.getAttribute?.("data-action");
+  state.menuKind = "more";
+  const el = $("menu");
+  el.className = "menu more-menu";
+  $("more")?.setAttribute("aria-expanded", "true");
+
+  const row = ({ key, ic, label, value, chevron, sw, radio, hasPopup, onclick }) =>
+    h("button", {
+      class: "menu-row",
+      "data-action": key,
+      role: sw != null ? "menuitemcheckbox" : radio != null ? "menuitemradio" : "menuitem",
+      "aria-checked": sw != null ? String(sw) : radio != null ? String(radio) : null,
+      "aria-haspopup": hasPopup ? "menu" : null,
+      onclick,
+    },
+      ic ? icon(ic, "ico") : null,
+      radio != null ? h("span", { class: "radio-dot" + (radio ? " on" : ""), "aria-hidden": "true" }) : null,
+      h("span", { class: "lbl" }, label),
+      value ? h("span", { class: "val" }, value) : null,
+      sw != null ? h("span", { class: "sw" + (sw ? " on" : ""), "aria-hidden": "true" }) : null,
+      chevron ? icon("chevR", "chev") : null);
+
+  if (state.moreSub === "docking") {
+    el.replaceChildren(
+      h("div", { class: "menu-head" },
+        h("button", { class: "menu-back", "data-action": "dock-back", role: "menuitem",
+          onclick: () => { state.moreSub = null; renderMoreMenu("docking"); } },
+          icon("chevL"), "Docking")),
+      ...[["", "Floating popup", "popup"], ["left", "Dock left", "dockLeft"],
+        ["right", "Dock right", "dock"], ["top", "Dock top", "dockTop"]].map(([val, label, ic]) =>
+        row({ key: `dock-${val || "popup"}`, ic, label, radio: state.dock.side === val, onclick: () => { setDock(val); } })),
+      ...(state.dock.side ? [
+        h("hr"),
+        state.dock.side === "top"
+          ? row({ key: "dock-compact", label: "Compact top bar", sw: state.dock.compact, onclick: () => setDockCompact(!state.dock.compact) }) : null,
+        row({ key: "dock-autohide", label: "Auto-hide at edge", sw: state.dock.autoHide, onclick: () => setDock(state.dock.side, !state.dock.autoHide) }),
+      ].filter(Boolean) : []));
+  } else {
+    el.replaceChildren(
+      row({ key: "refresh", ic: "recur", label: "Refresh", onclick: () => { hideMenu(); refresh(true); } }),
+      row({ key: "open-web", ic: "ext", label: "Open Outlook Web", onclick: () => { hideMenu(); send({ type: "open", url: "https://outlook.office.com/calendar/" }); } }),
+      h("hr"),
+      row({ key: "keep-open", ic: "pin", label: "Keep open", sw: state.keepOpen, onclick: toggleKeepOpen }),
+      row({ key: "docking", ic: "dock", label: "Docking", value: dockShort(), chevron: true, hasPopup: true,
+        onclick: () => { state.moreSub = "docking"; renderMoreMenu(true); } }),
+      h("hr"),
+      row({ key: "settings", ic: "gear", label: "Settings", chevron: true, onclick: () => { hideMenu(); showSettings(true); } }),
+      h("hr"),
+      row({ key: "updates", ic: "update", label: "Check for updates…", onclick: () => { hideMenu(); send({ type: "checkUpdates" }); } }),
+      row({ key: "about", ic: "info", label: "About…", onclick: () => { hideMenu(); send({ type: "open", url: "https://github.com/shanselman/opencalendarcompanion" }); } }));
+  }
+
+  const r = $("more")?.getBoundingClientRect?.();
+  positionMenu(el, r ? r.right - 244 : innerWidth - 252, r ? r.bottom + 4 : 46);
+  const target = wanted && el.querySelector ? el.querySelector(`[data-action="${wanted}"]`) : null;
+  if (target) target.focus();
+  else if (focus === true) el.querySelector("button")?.focus();
+}
+
+function hideMenu() {
+  $("menu").hidden = true;
+  state.menuKind = null;
+  state.moreSub = null;
+  $("more")?.setAttribute("aria-expanded", "false");
+}
 
 function eventMenu(e, ev) {
   e.preventDefault();
@@ -921,13 +1284,20 @@ $("today").onclick = () => { $("search").value = ""; state.query = ""; select(ne
 $("prevWeek").onclick = () => select(addDays(state.selected, -7));
 $("nextWeek").onclick = () => select(addDays(state.selected, 7));
 $("newEvent").onclick = () => send({ type: "newEvent", opener: eventOpener() });
-const setDock = (side, autoHide = state.dock.autoHide) => send({ type: "dock", side, autoHide });
 
 // Compact top bar: one row while collapsed. Menus and the month picker need room, so the host briefly
 // "peeks" the bar open over other windows and it folds back when the mouse leaves.
 function updateMini() {
+  const wasMini = state.mini;
   state.mini = state.dock.side === "top" && state.dock.compact && innerHeight < 100;
-  document.body?.classList.toggle("top-mini", state.mini);
+  document.body?.classList?.toggle("top-mini", state.mini);
+  if (state.mini && !wasMini) {
+    state.peeking = false;
+    clearTimeout(unpeekTimer);
+    hideMenu();
+    if (state.settingsOpen) showSettings(false, false);
+  }
+  return wasMini !== state.mini;
 }
 let unpeekTimer;
 const needsPeek = () => state.mini && !state.peekFailed;
@@ -954,6 +1324,7 @@ function unpeekSoon() {
     state.peeking = false;
     hideMenu();
     hideTooltip();
+    if (state.settingsOpen) showSettings(false, false);
     if (!$("monthPicker").hidden) $("dateHeading").click();
     send({ type: "peek", on: false });
   }, 600);
@@ -978,47 +1349,11 @@ $("viewBtn").onclick = (e) => {
   const setView = (v) => { state.view = v; localStorage.setItem("view", v); render(true); };
   showMenu(r.left, r.bottom + 4, [["Day", () => setView("day")], ["Agenda", () => setView("agenda")]]);
 };
-$("more").onclick = (e) => {
+$("more").onclick = () => {
   if (needsPeek()) { peek(() => $("more").click()); return; }
-  if (!$("menu").hidden) { hideMenu(); return; }
-  const r = e.currentTarget.getBoundingClientRect();
-  showMenu(r.right - 220, r.bottom + 4, [
-    ["Refresh", () => refresh(true)],
-    ["Open Outlook Web", () => send({ type: "open", url: "https://outlook.office.com/calendar/" })],
-    "-",
-    ["Dock left", () => setDock("left"), { role: "menuitemradio", "aria-checked": String(state.dock.side === "left") }],
-    ["Dock right", () => setDock("right"), { role: "menuitemradio", "aria-checked": String(state.dock.side === "right") }],
-    ["Dock top", () => setDock("top"), { role: "menuitemradio", "aria-checked": String(state.dock.side === "top") }],
-    state.dock.side === "top" && ["Compact top bar", () => send({ type: "dockCompact", on: !state.dock.compact }),
-      { role: "menuitemcheckbox", "aria-checked": String(state.dock.compact) }],
-    ["Auto-hide", () => setDock(state.dock.side || "right", !state.dock.autoHide),
-      { role: "menuitemcheckbox", "aria-checked": String(state.dock.autoHide) }],
-    state.dock.side && ["Undock", () => setDock("")],
-    "-",
-    ["Keep open", toggleKeepOpen, { role: "menuitemcheckbox", "aria-checked": String(state.keepOpen) }],
-    ["Show all-day events", toggleAllDay, { role: "menuitemcheckbox", "aria-checked": String(state.showAllDay) }],
-    ["Show focus and break time", toggleFocusTime, { role: "menuitemcheckbox", "aria-checked": String(state.showFocusTime) }],
-    state.calendars.length > 1 && ["Calendars…", () => calendarsMenu(r.right - 220, r.bottom + 4)],
-    ["Start week on Sunday", () => setWeekStartsMonday(false),
-      { role: "menuitemradio", "aria-checked": String(!state.weekStartsMonday) }],
-    ["Start week on Monday", () => setWeekStartsMonday(true),
-      { role: "menuitemradio", "aria-checked": String(state.weekStartsMonday) }],
-    [state.weekStartsMonday ? "Show ISO week numbers" : "ISO week numbers require Monday",
-      state.weekStartsMonday ? toggleWeekNumbers : null,
-      { role: "menuitemcheckbox", "aria-checked": String(state.showWeekNumbers) }],
-    ["Show weekends", toggleWeekends, { role: "menuitemcheckbox", "aria-checked": String(state.showWeekends) }],
-    "-",
-    ["Open in Outlook Web", () => setOpener("web"),
-      { role: "menuitemradio", "aria-checked": String(eventOpener() === "web") }],
-    ["Open in Outlook Classic", () => setOpener("classic"),
-      { role: "menuitemradio", "aria-checked": String(eventOpener() === "classic") }],
-    state.teamsAvailable && ["Open in Teams", () => setOpener("teams"),
-      { role: "menuitemradio", "aria-checked": String(eventOpener() === "teams") }],
-    "-",
-    ["Theme…", () => themeMenu(r.right - 220, r.bottom + 4)],
-    ["Check for updates…", () => send({ type: "checkUpdates" })],
-    ["About…", () => send({ type: "open", url: "https://github.com/shanselman/opencalendarcompanion" })],
-  ]);
+  if (!$("menu").hidden && state.menuKind === "more") { hideMenu(); return; }
+  state.moreSub = null;
+  renderMoreMenu(true);
 };
 
 let searchTimer;
@@ -1035,24 +1370,79 @@ $("search").addEventListener("input", (e) => {
 
 // mousedown, not click: dragging the header starts a native move that swallows the click.
 document.addEventListener("mousedown", (e) => { if (!$("menu").contains(e.target) && !e.target.closest("#viewBtn, #more")) hideMenu(); }, true);
+document.addEventListener("focusin", (e) => {
+  if (state.menuKind === "more" && e.target !== $("more") && !$("menu").contains(e.target)) hideMenu();
+});
 document.addEventListener("contextmenu", (e) => { if (!e.defaultPrevented && e.target.tagName !== "INPUT") e.preventDefault(); });
+function menuFocusableItems() {
+  const items = [];
+  const walk = (node) => {
+    for (const child of node?.children || []) {
+      if (typeof child !== "object") continue;
+      if (child.tagName === "BUTTON" && !child.disabled && !child.attributes?.disabled) items.push(child);
+      else walk(child);
+    }
+  };
+  walk($("menu"));
+  return items;
+}
+
 document.addEventListener("keydown", (e) => {
   const inInput = e.target.tagName === "INPUT";
+  if (e.ctrlKey && e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    if (state.menuKind === "more") hideMenu();
+    if (state.settingsOpen) showSettings(false, false);
+    $("search").focus();
+    return;
+  }
+  if (state.menuKind === "more") {
+    const items = menuFocusableItems();
+    const cur = items.indexOf(document.activeElement);
+    if (e.key === "Escape") {
+      e.preventDefault?.();
+      if (state.moreSub) { state.moreSub = null; renderMoreMenu("docking"); }
+      else {
+        hideMenu();
+        $("more").focus();
+      }
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault?.();
+      if (items.length) items[(cur < 0 ? (e.key === "ArrowDown" ? 0 : items.length - 1) : (cur + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length)].focus();
+    } else if (e.key === "Home" || e.key === "End") {
+      e.preventDefault?.();
+      if (items.length) items[e.key === "Home" ? 0 : items.length - 1].focus();
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault?.();
+      if (!state.moreSub && document.activeElement?.getAttribute?.("data-action") === "docking") {
+        state.moreSub = "docking";
+        renderMoreMenu(true);
+      }
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault?.();
+      if (state.moreSub) { state.moreSub = null; renderMoreMenu("docking"); }
+    }
+    return;
+  }
   if (e.key === "Escape") {
     if (!$("menu").hidden) hideMenu();
+    else if (state.settingsOpen) showSettings(false);
     else if (!$("tooltip").hidden) hideTooltip();
     else if (!$("monthPicker").hidden) $("dateHeading").click();
     else if (state.query || (inInput && e.target.value)) { $("search").value = ""; state.query = ""; render(true); }
     else send({ type: "hide" });
-  } else if (!inInput && e.key === "ArrowLeft") select(stepDay(state.selected, -1));
-  else if (!inInput && e.key === "ArrowRight") select(stepDay(state.selected, 1));
-  else if (!inInput && e.key.toLowerCase() === "t") $("today").click();
-  else if (e.ctrlKey && e.key.toLowerCase() === "f") { e.preventDefault(); $("search").focus(); }
+  } else if (!inInput && !state.settingsOpen && e.key === "ArrowLeft") select(stepDay(state.selected, -1));
+  else if (!inInput && !state.settingsOpen && e.key === "ArrowRight") select(stepDay(state.selected, 1));
+  else if (!inInput && !state.settingsOpen && e.key.toLowerCase() === "t") $("today").click();
 });
 $("scroller").addEventListener("scroll", hideTooltip, { passive: true });
 addEventListener("blur", () => { hideTooltip(); hideMenu(); unpeekSoon(); });
 dark.addEventListener("change", () => render());
-addEventListener("resize", () => { updateMini(); render(); });
+addEventListener("resize", () => {
+  updateMini();
+  render();
+  if (!$("menu").hidden && state.menuKind === "more") renderMoreMenu(false);
+});
 
 setInterval(() => {
   const now = Date.now(), delayed = now - state.lastTick >= 90000;

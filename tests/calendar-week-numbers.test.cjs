@@ -16,9 +16,11 @@ function ui(saved = new Map()) {
   const element = () => ({
     hidden: true,
     children: [],
+    attributes: {},
     style: {},
+    setAttribute(name, value) { this.attributes[name] = value; },
     replaceChildren(...children) { this.children = children; },
-    getBoundingClientRect() { return { left: 0, right: 400, bottom: 30, width: 220, height: 200 }; },
+    getBoundingClientRect() { return { left: 0, right: 400, bottom: 30, width: 244, height: 200 }; },
     querySelector() { return { focus() {} }; },
   });
   const document = {
@@ -33,14 +35,18 @@ function ui(saved = new Map()) {
   };
   const context = vm.createContext({
     Date, Intl, document, localStorage, innerWidth: 420, innerHeight: 720,
+    DEFAULT_COLOR: "#0078D4", calendarColor: () => null,
     h: (tag, props, ...children) => ({
-      tag, props: props || {}, children: children.flat(),
-      append(...items) { this.children.push(...items); },
+      tag, props: props || {}, children: children.flat(Infinity).filter((c) => c != null && c !== false),
+      append(...items) { this.children.push(...items.flat(Infinity).filter((c) => c != null && c !== false)); },
     }),
-    icon: () => ({}), eventsOn: () => [], refresh: () => {}, send: () => {}, toggleAllDay: () => {}, toggleFocusTime: () => {}, toggleKeepOpen: () => {}, eventOpener: () => "web", hideTooltip: () => {}, needsPeek: () => false,
+    icon: () => ({}), eventsOn: () => [], refresh: () => {}, send: () => {},
+    toggleAllDay: () => {}, toggleFocusTime: () => {}, toggleKeepOpen: () => {},
+    toggleCalendar: () => {}, setOpener: () => {}, setDock: () => {}, setDockCompact: () => {}, setTheme: () => {},
+    eventOpener: () => "web", hideTooltip: () => {}, needsPeek: () => false,
   });
   const run = (code) => vm.runInContext(code, context);
-  context.render = () => run("renderWeek()");
+  context.render = () => { run("renderWeek()"); if (run("state.settingsOpen")) run("renderSettings()"); };
   context.ensure = () => { context.ensureCalls = (context.ensureCalls || 0) + 1; };
   context.select = (date) => { run("state").selected = date; };
   run(section("// ---------- dates ----------", "// ---------- colors ----------") +
@@ -48,21 +54,33 @@ function ui(saved = new Map()) {
     section("function setWeekStartsMonday(", "function eventsOn(") +
     section("function renderWeek()", "function statusClasses(") +
     section("// ---------- month picker ----------", "// ---------- actions ----------") +
-    section("function showMenu(", "function eventMenu(") +
+    section("// ---------- settings summaries & in-app Settings view ----------", "function toast(") +
+    section("function positionMenu(", "function eventMenu(") +
     section('$("more").onclick = ', "\nlet searchTimer;"));
   const state = run("state");
   state.selected = new Date(2026, 11, 3);
-  const menu = () => {
-    elements.get("more").onclick({ currentTarget: { getBoundingClientRect: () => ({ right: 400, bottom: 30 }) } });
-    return elements.get("menu").children;
+  const findSetting = (key) => {
+    const walk = (node) => {
+      if (node?.props?.["data-setting"] === key) return node;
+      for (const child of node?.children || []) {
+        const found = typeof child === "object" && walk(child);
+        if (found) return found;
+      }
+    };
+    return walk(elements.get("settingsView"));
   };
-  return { context, elements, menu, run, saved, state };
-}
-
-function menuItem(items, label) {
-  const item = items.find((child) => child.tag === "button" && child.children[0] === label);
-  assert.ok(item, `Missing menu item: ${label}`);
-  return item;
+  const displaySettings = () => {
+    if (!state.settingsOpen) run("showSettings(true)");
+    const trigger = findSetting("exp-display");
+    if (trigger.props["aria-expanded"] !== "true") trigger.props.onclick();
+    return {
+      sun: findSetting("week-sun"),
+      mon: findSetting("week-mon"),
+      iso: findSetting("iso-weeks"),
+      weekends: findSetting("weekends"),
+    };
+  };
+  return { context, elements, displaySettings, findSetting, run, saved, state };
 }
 
 test("ISO weeks handle year boundaries and daylight saving in multiple time zones", () => {
@@ -100,7 +118,7 @@ test("ISO weeks handle year boundaries and daylight saving in multiple time zone
   }
 });
 
-test("menu settings persist and ISO numbers require Monday", () => {
+test("Display & week settings persist and ISO numbers appear only under Monday", () => {
   const app = ui();
   app.run("renderWeek()");
   assert.equal(app.state.weekStartsMonday, false);
@@ -109,19 +127,18 @@ test("menu settings persist and ISO numbers require Monday", () => {
   assert.deepEqual(app.elements.get("days").children.map((day) => day.children[1].children[0]),
     ["29", "30", "1", "2", "3", "4", "5"]);
 
-  let items = app.menu();
-  assert.equal(menuItem(items, "Start week on Sunday").props["aria-checked"], "true");
-  assert.equal(menuItem(items, "ISO week numbers require Monday").props.disabled, true);
-  menuItem(items, "Start week on Monday").props.onclick();
+  let controls = app.displaySettings();
+  assert.equal(controls.sun.props["aria-pressed"], "true");
+  assert.equal(controls.iso, undefined);
+  controls.mon.props.onclick();
   assert.equal(app.state.weekStartsMonday, true);
   assert.equal(app.context.ensureCalls, 1);
   assert.equal(app.saved.get("weekStartsMonday"), "true");
 
-  items = app.menu();
-  assert.equal(menuItem(items, "Start week on Monday").props["aria-checked"], "true");
-  const numbers = menuItem(items, "Show ISO week numbers");
-  assert.equal(numbers.props.disabled, false);
-  numbers.props.onclick();
+  controls = app.displaySettings();
+  assert.equal(controls.mon.props["aria-pressed"], "true");
+  assert.ok(controls.iso, "ISO week numbers control should appear when Monday is selected");
+  controls.iso.props.onclick();
   assert.equal(app.state.showWeekNumbers, true);
   assert.equal(app.elements.get("weekNumber").hidden, false);
   assert.equal(app.saved.get("showWeekNumbers"), "true");
@@ -129,23 +146,23 @@ test("menu settings persist and ISO numbers require Monday", () => {
   const reloaded = ui(app.saved);
   assert.equal(reloaded.state.weekStartsMonday, true);
   assert.equal(reloaded.state.showWeekNumbers, true);
-  const enabled = menuItem(reloaded.menu(), "Show ISO week numbers");
+  const enabled = reloaded.displaySettings().iso;
   assert.equal(enabled.props["aria-checked"], "true");
   enabled.props.onclick();
   assert.equal(reloaded.state.showWeekNumbers, false);
   assert.equal(reloaded.elements.get("weekNumber").hidden, true);
   assert.equal(reloaded.saved.get("showWeekNumbers"), "false");
-  menuItem(reloaded.menu(), "Show ISO week numbers").props.onclick();
-  menuItem(reloaded.menu(), "Start week on Sunday").props.onclick();
+  reloaded.displaySettings().iso.props.onclick();
+  reloaded.displaySettings().sun.props.onclick();
   assert.equal(reloaded.state.showWeekNumbers, false);
   assert.equal(reloaded.elements.get("weekNumber").hidden, true);
   assert.equal(reloaded.saved.get("showWeekNumbers"), "false");
-  assert.equal(menuItem(reloaded.menu(), "ISO week numbers require Monday").props.disabled, true);
+  assert.equal(reloaded.displaySettings().iso, undefined);
 
   const afterSunday = ui(app.saved);
   assert.equal(afterSunday.state.weekStartsMonday, false);
   assert.equal(afterSunday.state.showWeekNumbers, false);
-  menuItem(afterSunday.menu(), "Start week on Monday").props.onclick();
+  afterSunday.displaySettings().mon.props.onclick();
   assert.equal(afterSunday.state.showWeekNumbers, false);
   assert.equal(ui(app.saved).state.showWeekNumbers, false);
   const inconsistent = ui(new Map([["weekStartsMonday", "false"], ["showWeekNumbers", "true"]]));
@@ -179,11 +196,13 @@ test("month picker only adds week numbers for Monday-first weeks", () => {
   assert.equal(grid.children.length, 7 + 6 * 7);
   assert.equal(grid.children[7].children[0], "27");
 
-  menuItem(app.menu(), "Start week on Monday").props.onclick();
+  app.displaySettings().mon.props.onclick();
+  picker.hidden = false;
+  app.run("renderPicker()");
   grid = picker.children[1];
   assert.equal(grid.props.class, "mp-grid");
   assert.equal(grid.children[7].children[0], "28");
-  menuItem(app.menu(), "Show ISO week numbers").props.onclick();
+  app.displaySettings().iso.props.onclick();
   grid = picker.children[1];
   assert.equal(grid.props.class, "mp-grid with-week-numbers");
   assert.equal(grid.children.length, 8 + 6 * 8);
@@ -201,7 +220,7 @@ test("month picker only adds week numbers for Monday-first weeks", () => {
   picker.children[0].children[2].props.onclick();
   assert.equal(picker.children[1].children[8].children[0], "5");
 
-  menuItem(app.menu(), "Start week on Sunday").props.onclick();
+  app.displaySettings().sun.props.onclick();
   grid = picker.children[1];
   assert.equal(grid.props.class, "mp-grid");
   assert.equal(grid.children.length, 7 + 6 * 7);
@@ -209,7 +228,7 @@ test("month picker only adds week numbers for Monday-first weeks", () => {
 
 test("hiding weekends shows a five-day strip and arrow keys skip Saturday and Sunday", () => {
   const app = ui();
-  menuItem(app.menu(), "Show weekends").props.onclick();
+  app.displaySettings().weekends.props.onclick();
   assert.equal(app.state.showWeekends, false);
   assert.equal(app.saved.get("showWeekends"), "false");
   assert.deepEqual(app.elements.get("days").children.map((day) => day.children[1].children[0]),
