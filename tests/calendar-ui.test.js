@@ -606,6 +606,13 @@ test("search failure offers an explicit retry without a request loop", async () 
   assert.ok(app.messages.length > before);
 });
 
+test("the popup opens app options without a tray icon", () => {
+  const app = calendar();
+  app.choose("more", "System tray and app options…");
+  assert.equal(app.messages.at(-1).type, "appOptions");
+  assert.equal(app.get("menu").hidden, true);
+});
+
 test("Check for updates in the three-dot menu requests an update check and closes the menu", () => {
   const app = calendar();
   app.choose("more", "Check for updates…");
@@ -642,11 +649,11 @@ test("App & appearance offers all five themes and sends the selected theme", () 
   assert.equal(app.messages.at(-1).theme, "dark");
 });
 
-test("slim three-dot menu lists 7 actions, drills into Docking, and steps back on Escape or Back", () => {
+test("three-dot menu lists its actions, drills into Docking, and steps back on Escape or Back", () => {
   const app = calendar();
   app.get("more").click();
   assert.deepEqual(app.menuButtons().map(app.menuLabel),
-    ["Refresh", "Open Outlook Web", "Keep open", "Docking", "Settings", "Check for updates…", "About…"]);
+    ["Refresh", "Open Outlook Web", "Keep open", "Docking", "Settings", "System tray and app options…", "Check for updates…", "About…"]);
 
   app.menuButtons().find((b) => app.menuLabel(b) === "Docking").click();
   assert.deepEqual(app.menuButtons().map(app.menuLabel),

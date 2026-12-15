@@ -1253,6 +1253,7 @@ function renderMoreMenu(focus = true) {
         onclick: () => { state.moreSub = "docking"; renderMoreMenu(true); } }),
       h("hr"),
       row({ key: "settings", ic: "gear", label: "Settings", chevron: true, onclick: () => { hideMenu(); showSettings(true); } }),
+      ...(host ? [row({ key: "app-options", label: "System tray and app options…", onclick: () => { hideMenu(); send({ type: "appOptions" }); } })] : []),
       h("hr"),
       row({ key: "updates", ic: "update", label: "Check for updates…", onclick: () => { hideMenu(); send({ type: "checkUpdates" }); } }),
       row({ key: "about", ic: "info", label: "About…", onclick: () => { hideMenu(); send({ type: "open", url: "https://github.com/shanselman/opencalendarcompanion" }); } }));
