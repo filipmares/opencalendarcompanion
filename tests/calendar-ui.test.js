@@ -294,6 +294,106 @@ test("Teams is offered only when installed, and a saved Teams choice falls back 
   assert.equal(app.messages.at(-1).opener, "teams");
 });
 
+test("More shows one calendar shortcut named for the selected event app", () => {
+  const app = calendar();
+  app.receive({ type: "outlookAvailable", available: true });
+  app.receive({ type: "teamsAvailable", available: true });
+  for (const [opener, label] of [
+    ["web", "Open Outlook Web"], ["outlook", "Open Outlook"],
+    ["classic", "Open Outlook Classic"], ["teams", "Open Microsoft Teams"],
+  ]) {
+    app.clickSetting("app", `opener-${opener}`);
+    app.findSetting("back").click();
+    app.get("more").click();
+    const shortcuts = app.menuButtons().filter((b) => app.menuLabel(b).startsWith("Open "));
+    assert.deepEqual(shortcuts.map(app.menuLabel), [label]);
+    shortcuts[0].click();
+    assert.equal(app.messages.at(-1).type, "openCalendar");
+    assert.equal(app.messages.at(-1).opener, opener);
+    assert.equal(app.get("menu").hidden, true);
+  }
+});
+
+test("Outlook remembers the choice for existing events and creates events on the web", async () => {
+  const app = calendar();
+  assert.ok(app.messages.some((m) => m.type === "getOutlookAvailable"));
+  app.receive({ type: "outlookAvailable", available: true });
+  app.clickSetting("app", "opener-outlook");
+  assert.equal(app.findSetting("opener-outlook").attributes["aria-checked"], "true");
+  assert.match(app.findSetting("exp-app").textContent, /Outlook · /);
+  app.findSetting("back").click();
+  app.get("newEvent").click();
+  assert.equal(app.messages.at(-1).opener, "web");
+
+  const restarted = calendar(app.storage);
+  restarted.receive({ type: "outlookAvailable", available: true });
+  await restarted.reply([timed]);
+  const item = findClass(restarted.get("scroller"), "event");
+  item.click();
+  assert.equal(restarted.messages.at(-1).type, "openEvent");
+  assert.equal(restarted.messages.at(-1).opener, "outlook");
+  assert.equal(restarted.messages.at(-1).id, timed.id);
+  item.listeners.contextmenu({ preventDefault() {}, clientX: 0, clientY: 0 });
+  restarted.menuButtons().find((b) => b.textContent === "Open in Outlook").click();
+  assert.equal(restarted.messages.filter((m) => m.type === "openEvent" && m.opener === "outlook").length, 2);
+});
+
+test("a saved Outlook choice falls back to Web for an ID-only event when the app is unavailable", async () => {
+  const app = calendar(new Map([["appointmentOpener", "outlook"]]));
+  app.receive({ type: "outlookAvailable", available: false });
+  app.openSettings("app");
+  assert.equal(app.findSetting("opener-outlook"), undefined);
+  assert.equal(app.findSetting("opener-web").attributes["aria-checked"], "true");
+  app.findSetting("back").click();
+  app.choose("more", "Open Outlook Web");
+  assert.equal(app.messages.at(-1).opener, "web");
+  await app.reply([{ ...timed, webLink: null }]);
+  const item = findClass(app.get("scroller"), "event");
+  item.click();
+  assert.equal(app.messages.at(-1).type, "openEvent");
+  assert.equal(app.messages.at(-1).opener, "web");
+  assert.equal(app.messages.at(-1).id, timed.id);
+  assert.equal(app.storage.get("appointmentOpener"), "outlook");
+  app.receive({ type: "outlookAvailable", available: true });
+  item.listeners.keydown({ key: "Enter" });
+  assert.equal(app.messages.at(-1).opener, "outlook");
+});
+
+test("Outlook does not offer to open an event with no mailbox ID or link", async () => {
+  const app = calendar(new Map([["appointmentOpener", "outlook"]]));
+  app.receive({ type: "outlookAvailable", available: true });
+  await app.reply([{ ...timed, id: "", webLink: null }]);
+  const item = findClass(app.get("scroller"), "event");
+  item.click();
+  item.listeners.keydown({ key: "Enter" });
+  assert.equal(app.messages.some((m) => m.type === "openEvent"), false);
+  assert.equal(app.get("upNext").disabled, true);
+  item.listeners.contextmenu({ preventDefault() {}, clientX: 0, clientY: 0 });
+  assert.equal(app.get("menu").hidden, true);
+
+  app.clickSetting("app", "opener-classic");
+  app.findSetting("back").click();
+  assert.equal(app.get("upNext").disabled, false);
+  app.get("upNext").click();
+  assert.equal(app.messages.at(-1).opener, "classic");
+});
+
+test("the Outlook fallback keeps the item link without changing the explicit Web destination", async () => {
+  const app = calendar(new Map([["appointmentOpener", "outlook"]]));
+  app.receive({ type: "outlookAvailable", available: false });
+  const webLink = "https://outlook.office.com/calendar/";
+  const outlookLink = webLink + "applink/item/ABC";
+  await app.reply([{ ...timed, id: "ABC", webLink, outlookLink }]);
+  const item = findClass(app.get("scroller"), "event");
+  item.listeners.contextmenu({ preventDefault() {}, clientX: 0, clientY: 0 });
+  app.menuButtons().find((b) => b.textContent.startsWith("Open in ")).click();
+  assert.equal(app.messages.at(-1).webLink, outlookLink);
+  app.clickSetting("app", "opener-web");
+  app.findSetting("back").click();
+  findClass(app.get("scroller"), "event").click();
+  assert.equal(app.messages.at(-1).webLink, webLink);
+});
+
 test("search honors toggles while loading and uses the complete cached results when shown again", async () => {
   const app = calendar();
   await app.reply(events);

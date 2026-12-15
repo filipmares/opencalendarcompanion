@@ -70,9 +70,10 @@ if (host) {
       applyDock(m);
     } else if (m.type === "theme") {
       applyTheme(m.theme);
-    } else if (m.type === "teamsAvailable") {
-      state.teamsAvailable = m.available === true;
+    } else if (m.type === "teamsAvailable" || m.type === "outlookAvailable") {
+      state[m.type] = m.available === true;
       if (state.settingsOpen) renderSettings();
+      if (state.menuKind === "more") renderMoreMenu(false);
     } else if (m.type === "keepOpenChanged") {
       setKeepOpen(m.on, false);
     } else if (m.type === "settings") {
@@ -196,7 +197,8 @@ const state = {
   view: localStorage.getItem("view") === "agenda" ? "agenda" : "day",
   weekStartsMonday,
   showWeekNumbers: weekStartsMonday && localStorage.getItem("showWeekNumbers") === "true",
-  opener: ["classic", "teams"].includes(localStorage.getItem("appointmentOpener")) ? localStorage.getItem("appointmentOpener") : "web",
+  opener: ["outlook", "classic", "teams"].includes(localStorage.getItem("appointmentOpener")) ? localStorage.getItem("appointmentOpener") : "web",
+  outlookAvailable: false,
   teamsAvailable: false,
   keepOpen: localStorage.getItem("keepOpen") === "true",
   theme: "system",
@@ -736,7 +738,7 @@ function renderUpNext() {
     h("span", { class: "subject" }, ev.subject),
     ...(started ? [] : [h("span", { class: "when" }, `Starts in ${duration(ev.s - new Date())}`)]));
   el.onclick = () => (ev.joinUrl ? join(ev) : openEvent(ev));
-  el.disabled = !!ev.joinUrl && !canJoin(ev);
+  el.disabled = ev.joinUrl ? !canJoin(ev) : !eventOpener(ev);
   el.setAttribute("aria-label", `${ev.joinUrl ? "Join" : "Open"} ${ev.subject}`);
   attachTooltip(el, ev);
   el.hidden = false;
@@ -866,12 +868,18 @@ function join(ev) {
   }
   send({ type: "join", url: ev.joinUrl });
 }
-// Teams is offered only when its desktop app is installed; otherwise a saved Teams choice opens the web.
-const eventOpener = () => state.opener === "teams" && !state.teamsAvailable ? "web" : state.opener;
+// Keep the selected appointment even when Outlook is unavailable and the effective opener is Web.
+const eventLink = (ev) => state.opener === "outlook" ? ev.outlookLink : ev.webLink;
+function eventOpener(ev) {
+  if (ev && !eventLink(ev) && !ev.id && state.opener !== "classic") return null;
+  if (state.opener === "teams" && !state.teamsAvailable) return "web";
+  if (state.opener === "outlook" && !state.outlookAvailable) return "web";
+  return state.opener;
+}
 function openEvent(ev) {
-  const opener = eventOpener();
-  if (opener === "web" && !ev.webLink) return;
-  send({ type: "openEvent", opener, id: ev.id, subject: ev.subject, start: ev.start, end: ev.end, isAllDay: ev.isAllDay, webLink: ev.webLink });
+  const opener = eventOpener(ev);
+  if (!opener) { toast("No link is available for this event."); return; }
+  send({ type: "openEvent", opener, id: ev.id, subject: ev.subject, start: ev.start, end: ev.end, isAllDay: ev.isAllDay, webLink: eventLink(ev) });
 }
 function setOpener(opener) {
   state.opener = opener;
@@ -930,7 +938,7 @@ const setTheme = (theme) => send({ type: "theme", theme });
 
 // ---------- settings summaries & in-app Settings view ----------
 const THEME_NAMES = { system: "Match Windows", light: "Light", dark: "Dark", christmas: "Christmas", pride: "Pride" };
-const OPENER_NAMES = { web: "Outlook Web", classic: "Outlook Classic", teams: "Microsoft Teams" };
+const OPENER_NAMES = { web: "Outlook Web", outlook: "Outlook", classic: "Outlook Classic", teams: "Microsoft Teams" };
 
 function dockShort() {
   if (!state.dock.side) return "Popup";
@@ -1105,9 +1113,10 @@ function renderSettings(focusKey = null) {
   // 4. App & appearance (opener radio rows + visual theme swatches)
   const currentOpener = eventOpener();
   const openers = [
-    ["web", "Outlook Web", "Opens in your default browser"],
-    ["classic", "Outlook Classic", "Falls back to web if appointment isn't found"],
-    state.teamsAvailable && ["teams", "Microsoft Teams", "Opens in the desktop Teams app"],
+    ["web", "Opens in your default browser"],
+    state.outlookAvailable && ["outlook", "Opens existing events in the app. New events open on the web."],
+    ["classic", "Falls back to web if appointment isn't found"],
+    state.teamsAvailable && ["teams", "Opens in the desktop Teams app"],
   ].filter(Boolean);
   const onOpenerKey = (e) => {
     const dir = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;
@@ -1133,12 +1142,12 @@ function renderSettings(focusKey = null) {
       h("div", { class: "exp-block compact-bottom" },
         h("span", { class: "exp-block-label" }, "Open events in")),
       h("div", { role: "radiogroup", "aria-label": "Open events in", onkeydown: onOpenerKey },
-        openers.map(([val, label, hint], idx) =>
+        openers.map(([val, hint], idx) =>
           h("button", { class: "exp-row interactive" + (idx === 0 ? " after-label" : ""), type: "button",
             role: "radio", "aria-checked": String(currentOpener === val),
             tabindex: currentOpener === val ? "0" : "-1", "data-setting": `opener-${val}`,
             onclick: () => setOpener(val) },
-            h("span", { class: "exp-row-text" }, h("span", null, label), h("span", { class: "exp-hint" }, hint)),
+            h("span", { class: "exp-row-text" }, h("span", null, OPENER_NAMES[val]), h("span", { class: "exp-hint" }, hint)),
             h("span", { class: "radio-dot" + (currentOpener === val ? " on" : ""), "aria-hidden": "true" })))),
       h("div", { class: "exp-block" },
         h("span", { class: "exp-block-label" }, "Theme"),
@@ -1199,6 +1208,7 @@ function showMenu(x, y, items) {
   el.replaceChildren(...items.filter(Boolean).map((it) => it === "-" ? h("hr") :
     h("button", { role: "menuitem", ...it[2], disabled: !it[1],
       onclick: it[1] && (() => { hideMenu(); it[1](); }) }, it[0])));
+  if (!el.children.length) { hideMenu(); return; }
   positionMenu(el, x, y);
   el.querySelector("button")?.focus();
 }
@@ -1244,9 +1254,11 @@ function renderMoreMenu(focus = true) {
         row({ key: "dock-autohide", label: "Auto-hide at edge", sw: state.dock.autoHide, onclick: () => setDock(state.dock.side, !state.dock.autoHide) }),
       ].filter(Boolean) : []));
   } else {
+    const opener = eventOpener();
     el.replaceChildren(
       row({ key: "refresh", ic: "recur", label: "Refresh", onclick: () => { hideMenu(); refresh(true); } }),
-      row({ key: "open-web", ic: "ext", label: "Open Outlook Web", onclick: () => { hideMenu(); send({ type: "open", url: "https://outlook.office.com/calendar/" }); } }),
+      row({ key: "open-calendar", ic: "ext", label: `Open ${OPENER_NAMES[opener]}`,
+        onclick: () => { hideMenu(); send({ type: "openCalendar", opener }); } }),
       h("hr"),
       row({ key: "keep-open", ic: "pin", label: "Keep open", sw: state.keepOpen, onclick: toggleKeepOpen }),
       row({ key: "docking", ic: "dock", label: "Docking", value: dockShort(), chevron: true, hasPopup: true,
@@ -1276,13 +1288,15 @@ function hideMenu() {
 function eventMenu(e, ev) {
   e.preventDefault();
   if (needsPeek()) { const { clientX, clientY } = e; peek(() => eventMenu({ preventDefault() {}, clientX, clientY }, ev)); return; }
+  const opener = eventOpener(ev);
+  const app = opener === "teams" ? "Teams" : OPENER_NAMES.outlook;
   showMenu(e.clientX, e.clientY, [
     ev.joinUrl && ["Join", canJoin(ev) ? () => join(ev) : null],
     ev.joinUrl && ["Copy meeting link", canJoin(ev) ? () => {
       if (!canJoin(ev)) { toast("Refresh your calendar successfully before copying this meeting link."); return; }
       send({ type: "copy", text: ev.joinUrl }); toast("Join link copied");
     } : null],
-    (ev.webLink || eventOpener() !== "web") && [eventOpener() === "teams" ? "Open in Teams" : "Open in Outlook", () => openEvent(ev)],
+    opener && [`Open in ${app}`, () => openEvent(ev)],
     ev.organizerEmail && !ev.isOrganizer && ["Email organizer", () => send({ type: "mail", to: ev.organizerEmail, subject: ev.subject })],
   ]);
 }
@@ -1291,7 +1305,11 @@ function eventMenu(e, ev) {
 $("today").onclick = () => { $("search").value = ""; state.query = ""; select(new Date()); };
 $("prevWeek").onclick = () => select(addDays(state.selected, -7));
 $("nextWeek").onclick = () => select(addDays(state.selected, 7));
-$("newEvent").onclick = () => send({ type: "newEvent", opener: eventOpener() });
+$("newEvent").onclick = () => {
+  // New Outlook's compose app link opens the calendar, not a blank event editor.
+  const opener = eventOpener();
+  send({ type: "newEvent", opener: opener === "outlook" ? "web" : opener });
+};
 
 // Compact top bar: one row while collapsed. Menus and the month picker need room, so the host briefly
 // "peeks" the bar open over other windows and it folds back when the mouse leaves.
@@ -1460,6 +1478,7 @@ setInterval(() => {
 }, 60000);
 
 render(true);
+send({ type: "getOutlookAvailable" });
 send({ type: "getTeamsAvailable" });
 if (state.keepOpen) send({ type: "keepOpen", on: true });
 ensure();
