@@ -88,6 +88,17 @@ function people(storage = new Map(), saveError = null) {
   return { get, messages, errors, storage, keepOpenItem, documentListeners, windowListeners, receive: (data) => onMessage({ data }) };
 }
 
+test("More blocks contact history shortcuts while open", () => {
+  const app = people();
+  app.get("more").click();
+  for (const key of ["ArrowLeft", "ArrowRight"]) {
+    let prevented = false;
+    app.documentListeners.keydown({ key, altKey: true, target: app.get("menu"), preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(app.get("menu").hidden, false);
+  }
+});
+
 test("tray and More open collapsed People settings with host-backed theme and placement", () => {
   const app = people();
   app.receive({ type: "settings" });

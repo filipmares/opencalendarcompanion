@@ -1,7 +1,7 @@
 "use strict";
 
 // People and Files share the host's sidebar placements and Windows themes.
-function companionMenu({ trigger, actions, content, keepOpen, toggleKeepOpen, sections = [], lastAction, onSettings }) {
+function companionMenu({ trigger, actions, content, keepOpen, toggleKeepOpen, sections = [], lastAction, dismissOverlays }) {
   const menu = $("menu"), pane = $("settings-view");
   const paths = {
     refresh: "M16 8a6 6 0 1 0 0 5M16 4v4h-4",
@@ -104,6 +104,7 @@ function companionMenu({ trigger, actions, content, keepOpen, toggleKeepOpen, se
   }
   trigger.addEventListener("click", () => {
     if (!menu.hidden) return close();
+    dismissOverlays();
     open(false, root.find(item => item.tagName === "BUTTON" && !item.disabled));
   });
   function dismiss(e) {
@@ -170,12 +171,16 @@ function companionMenu({ trigger, actions, content, keepOpen, toggleKeepOpen, se
   }
   pane.replaceChildren(node("div", "settings-title", back, node("h1", "", "Settings"), collapse), ...groups);
   let scroll = 0;
+  function resetScroll() {
+    scroll = 0;
+    $("scroller").scrollTop = 0;
+  }
   function showSettings(on) {
     close();
     if (on && pane.hidden) scroll = $("scroller").scrollTop;
     for (const view of content) view.hidden = on;
     pane.hidden = !on;
-    onSettings();
+    dismissOverlays();
     if (on) {
       collapseAll();
       pane.scrollTop = 0;
@@ -217,5 +222,5 @@ function companionMenu({ trigger, actions, content, keepOpen, toggleKeepOpen, se
   }
   sync();
   message({ type: "theme", theme: "system" });
-  return { close, handleKey, showSettings, sync, message };
+  return { close, handleKey, showSettings, resetScroll, sync, message };
 }

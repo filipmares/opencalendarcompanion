@@ -150,7 +150,7 @@ async function search(priority = null) {
   const append = priority !== null;
   if (append && (state.phase === "loading" || state.phase === "loading-more")) return;
   if (!state.query.trim() && !state.extensions.length) return;
-  if (!append) { invalidate(); $("scroller").scrollTop = 0; }
+  if (!append) { invalidate(); options.resetScroll(); }
   const ticket = { generation: state.generation, revision: state.revision, request: ++searchId };
   const query = state.query, extensions = [...state.extensions], mode = state.mode, scope = state.scope;
   const group = append ? state.groups[priority] : null;
@@ -354,14 +354,14 @@ $("reset-search").addEventListener("click", () => {
   dispatch({ type: "reset" });
   showCustomTypes(false);
   $("extension").value = "";
-  $("scroller").scrollTop = 0;
+  options.resetScroll();
   focusSearch();
 });
 $("stats-trigger").addEventListener("click", () => showDiagnostics($("search-stats").hidden));
 const defaultsSummary = element("span", { class: "summary-value" });
 const options = companionMenu({
   trigger: $("menu-toggle"), content: [$("search-view"), $("reset-search"), $("search-footer")],
-  onSettings: () => showDiagnostics(false),
+  dismissOverlays: () => showDiagnostics(false),
   keepOpen: () => keepOpen, toggleKeepOpen: () => setKeepOpen(!keepOpen),
   actions: [["search", $("search-all")], ["close", $("cancel")]],
   lastAction: $("hide-window"),

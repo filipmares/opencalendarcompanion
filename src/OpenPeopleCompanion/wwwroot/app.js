@@ -535,7 +535,7 @@ for (const b of $("tabs").children) b.onclick = () => {
 };
 
 const options = companionMenu({
-  trigger: $("more"), content: [$("people-view")], onSettings: hideMenu,
+  trigger: $("more"), content: [$("people-view")], dismissOverlays: hideMenu,
   keepOpen: () => state.keepOpen, toggleKeepOpen: () => setKeepOpen(!state.keepOpen),
   actions: [
     ["refresh", h("button", { onclick: () => { options.close(); refresh(); } }, "Refresh")],
@@ -563,6 +563,10 @@ document.addEventListener("mousedown", (e) => { if (!$("person-menu").contains(e
 window.addEventListener("blur", hideMenu);
 document.addEventListener("contextmenu", (e) => { if (!e.defaultPrevented && e.target.tagName !== "INPUT") e.preventDefault(); });
 document.addEventListener("keydown", (e) => {
+  if (!$("menu").hidden && e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+    e.preventDefault();
+    return;
+  }
   if (options.handleKey(e)) return;
   const inInput = e.target.tagName === "INPUT";
   if ((e.ctrlKey && e.key.toLowerCase() === "f") || (!inInput && e.key === "/")) {

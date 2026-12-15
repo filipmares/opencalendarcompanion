@@ -93,6 +93,15 @@ function menu(app, person) {
   app.run("personMenu({ preventDefault() {}, clientX: 20, clientY: 20 }, person)", person);
   return app.get("person-menu").children.filter((c) => c.tagName === "BUTTON");
 }
+
+test("keyboard activation of More replaces the contact menu without a mouse press", () => {
+  const app = people();
+  menu(app, { name: "Example", email: "example@example.com" });
+  assert.equal(app.get("person-menu").hidden, false);
+  app.get("more").click();
+  assert.equal(app.get("menu").hidden, false);
+  assert.equal(app.get("person-menu").hidden, true);
+});
 const person = {
   id: "directory-user", name: "Demo Person",
   email: "demo@example.com", upn: "demo.signin@signin.example.com",

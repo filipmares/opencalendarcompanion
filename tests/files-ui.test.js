@@ -37,7 +37,10 @@ function app(storage = new Map(), saveError = null, hostname = "app.openfilescom
     document: {
       getElementById: id => elements.get(id), createElement: tag => new Element(tag),
       createElementNS: (_, tag) => new Element(tag),
-      addEventListener: (type, handler) => { events[type] = handler; }
+      addEventListener: (type, handler) => {
+        const previous = events[type];
+        events[type] = e => { previous?.(e); handler(e); };
+      }
     },
     window: { addEventListener() {}, chrome: { webview: {
       postMessage: m => messages.push(m), addEventListener: (_, handler) => { receive = handler; }
@@ -177,6 +180,34 @@ test("menu closes on outside click and Escape without hiding the popup first", (
   ui.events.keydown({ key: "Escape", preventDefault() {} });
   assert.equal(ui.get("menu").hidden, true);
   assert.equal(ui.messages.some(m => m.type === "hide"), false);
+});
+
+test("moving focus from More to Search dismisses the menu", () => {
+  const ui = app();
+  ui.get("menu-toggle").click();
+  ui.events.focusin({ target: ui.command("Settings") });
+  assert.equal(ui.get("menu").hidden, false);
+  ui.events.focusin({ target: ui.get("query") });
+  assert.equal(ui.get("menu").hidden, true);
+  assert.equal(ui.get("menu-toggle").attributes["aria-expanded"], "false");
+});
+
+test("Settings restores scroll only when the same search results are still displayed", async () => {
+  const ui = app();
+  ui.search("plan");
+  await ui.reply(page());
+  const list = ui.get("scroller");
+  list.scrollTop = 700;
+  ui.emit({ type: "settings" });
+  list.scrollTop = 0;
+  ui.events.keydown({ key: "Escape" });
+  assert.equal(list.scrollTop, 700);
+
+  ui.emit({ type: "settings" });
+  ui.get("search-default").listeners.change({ target: { value: "all" } });
+  await ui.reply(page());
+  ui.events.keydown({ key: "Escape" });
+  assert.equal(list.scrollTop, 0);
 });
 
 test("diagnostics opens only on activation and closes on a second click, outside click, or Escape", () => {
