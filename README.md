@@ -28,6 +28,8 @@ This project is an homage to that fantastic app: a small, faithful, open-source 
 
 System tray icons are **off by default**. In Calendar, People or Files, choose **...** > **System tray and app options…** > **Show system tray icon**. The change takes effect immediately and is remembered separately for each app. The same menu gives you **Start with Windows**, **Keyboard shortcut...**, sign-in, themes, docking and **Exit** even when the icon is hidden.
 
+In People and Files, use **...** > **Docking** to switch between a floating popup and a left or right sidebar. **...** > **Settings** opens the same controls under **Window & docking**, plus **App & appearance** for Match Windows, Light or Dark. Sections start collapsed. Press **Esc** to go back.
+
 Files is available from source until a published release includes `OpenFilesCompanion.exe`.
 
 Each app checks GitHub for a new version a few seconds after it starts, and asks before updating. All companion exes ship in the same zip, so updating from any app updates all files in that folder; running companion apps close for the update, then the app that started it reopens. The updater checks that every required executable exists before installing, and installs the update only if its executables are signed by this app's publisher - an unsigned release, or one signed by anyone else, is refused and nothing on your PC is changed. You can also choose **Check for updates...** from the tray menu or the **...** menu. If the apps are installed in a folder they can't write to (for example Program Files on a managed PC), they don't offer updates; update them by replacing the files. When upgrading manually from Calendar v0.1.x, exit the running apps and extract the new ZIP over your existing Calendar folder to keep its pinned shortcut working.
@@ -88,7 +90,7 @@ The org chart comes from Microsoft Graph using an access token obtained through 
 - Filter **Word**, **Excel**, **PowerPoint**, **PDF**, and **Images** in one row. Choose **Other** on that row to add a file extension.
 - Windows supplies the installed file-type icons.
 - **Desktop**, **Web**, and **Copy link** work directly from each result.
-- **Settings** saves the default opening preference. The tray menu also opens Settings and includes **Start with Windows**.
+- **Settings** > **Files & search** saves the default app and search scope. **Account** has **Sign in** and **Switch account**. The tray menu also opens Settings and includes **Start with Windows**.
 - **Reset search** in the title bar clears the term and all filters. Select **Diagnostics** in the footer for search statistics.
 - **Win+Alt+Shift+F** opens the Files app, avoiding the Windows Feedback Hub shortcut.
 
