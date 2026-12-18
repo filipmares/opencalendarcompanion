@@ -51,6 +51,60 @@ public class MeetingLinkTests
     }
 
     [Theory]
+    [InlineData("AAMk%2Bab%2Fc%3D")]
+    [InlineData("AAMk%2Bab%2F")]
+    public void NewOutlookUsesTheMailboxItemIdWithoutEscapingItTwice(string itemId)
+    {
+        var link = OutlookRestSource.CalendarItemUrl($"https://outlook.cloud.microsoft/owa/?itemid={itemId}&path=/calendar/item");
+        Assert.Equal($"https://outlook.cloud.microsoft/calendar/applink/item/{itemId}",
+            OutlookRestSource.NewOutlookLink(link + "?extra=value#fragment", "rest-id"));
+    }
+
+    [Fact]
+    public async Task MissingEventLinksUseOnlyRealMailboxIds()
+    {
+        const string body = """
+            {"value":[
+              {"Id":"A/B+C="},{"Id":"ABC","WebLink":" "},{},
+              {"WebLink":"https://outlook.office.com/owa/?itemid=XYZ"},
+              {"Id":"DEF","WebLink":"https://outlook.office.com/calendar/"},
+              {"Id":" ","WebLink":"https://outlook.office.com/calendar/applink/item//"}]}
+            """;
+        using var client = new HttpClient(new OneAnswerHandler(body));
+        var source = new OutlookRestSource(new StaticTokens(), client);
+
+        var events = (await source.GetAsync(DateTime.Today, DateTime.Today.AddDays(1))).Events;
+
+        Assert.Equal("https://outlook.office.com/calendar/applink/item/A%2FB%2BC%3D", events[0].WebLink);
+        Assert.Equal("https://outlook.office.com/calendar/applink/item/ABC", events[1].WebLink);
+        Assert.Empty(events[2].Id);
+        Assert.Null(events[2].WebLink);
+        Assert.Empty(events[3].Id);
+        Assert.Equal("https://outlook.office.com/calendar/applink/item/XYZ", events[3].WebLink);
+        Assert.Equal("https://outlook.office.com/calendar/", events[4].WebLink);
+        Assert.Equal("https://outlook.office.com/calendar/applink/item/DEF", events[4].OutlookLink);
+        Assert.Empty(events[5].Id);
+        Assert.Null(events[5].OutlookLink);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("https://outlook.office.com/calendar/")]
+    [InlineData("https://outlook.office.com/calendar/applink/item/")]
+    [InlineData("https://outlook.office.com/calendar/applink/item//")]
+    [InlineData("https://outlook.office.com/calendar/applink/item/abc/")]
+    [InlineData("https://outlook.office.com.evil.test/calendar/applink/item/other")]
+    [InlineData("https://user@outlook.office.com/calendar/applink/item/other")]
+    [InlineData("http://outlook.office.com/calendar/applink/item/other")]
+    [InlineData("file:///C:/calendar.ics")]
+    public void NewOutlookBuildsAnItemLinkFromTheIdInsteadOfForwardingOtherUrls(string? webLink)
+    {
+        Assert.Equal("https://outlook.office.com/calendar/applink/item/A%2FB%2BC%3D",
+            OutlookRestSource.NewOutlookLink(webLink, "A/B+C="));
+        Assert.Null(OutlookRestSource.NewOutlookLink(webLink, null));
+    }
+
+    [Theory]
     [InlineData("A/B+C=", "msteams://teams.microsoft.com/l/meeting/details?eventId=A-B_C=")]
     [InlineData(null, null)]
     public void TeamsLinkUsesTheEventIdWithTeamsAlphabet(string? id, string? expected)
