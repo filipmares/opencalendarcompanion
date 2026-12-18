@@ -59,7 +59,9 @@ IT admins can turn off update checks by setting the `DisableUpdateCheck` DWORD t
 - Follows the Windows light or dark theme, or pick **Light**, **Dark**, **Christmas** (with gently falling snow) or **Pride** from the tray's Theme menu or **Settings** > **App & appearance** (also reachable via **Settings...** in the tray menu). Options to start with Windows (quietly, in the background) and to switch accounts.
 - Closing its taskbar window, or **Exit** under **System tray and app options…**, quits the app.
 
-Read-only by design. Creating or editing events opens Outlook on the web by default. **Settings** > **App & appearance** can switch this to Outlook Classic, which opens the matching appointment directly (if it can't find it, the event opens on the web instead), or to Teams when the Teams app is installed.
+Read-only by design. Choose **Settings** > **App & appearance** > **Open events in** to set the app for opening events and the full calendar. The **...** menu shows one shortcut named for that choice, such as **Open Outlook Web** (the default) or **Open Outlook**.
+
+**Outlook** and **Microsoft Teams** appear when installed. With **Outlook**, **New event** still opens the web editor. If Outlook is unavailable or can't start, Calendar opens the same appointment on the web. **Outlook Classic** opens the matching appointment directly and falls back to the web link if it can't find a match.
 
 **Keep open** in the **...** menu turns the popup into a normal window: it stays open when you click away, and you can drag it by its header to a second monitor. As you drag across displays, the popup snaps to the destination display's scale and fits its work area. Dragging the header of the undocked popup also turns Keep open on.
 

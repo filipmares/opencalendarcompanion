@@ -11,7 +11,7 @@ public sealed record CalendarEvent(
     string Id, string Subject, string Start, string End, bool IsAllDay, bool IsCancelled,
     string ShowAs, string Response, string? Location, string? Organizer, string? OrganizerEmail,
     bool IsOrganizer, bool IsRecurring, string? Category, string? JoinUrl, string? WebLink, string? Preview,
-    string? CalendarId = null, string Sensitivity = "Normal");
+    string? CalendarId = null, string Sensitivity = "Normal", string? OutlookLink = null);
 
 public sealed record CalendarInfo(string Id, string Name, string? Color, string? HexColor, bool IsDefault, string? Owner);
 
@@ -32,7 +32,7 @@ public interface ICalendarSource
 // Reads the signed-in user's calendar from the Outlook REST API (the same API Outlook on the web uses).
 sealed partial class OutlookRestSource(ITokenProvider tokens, HttpClient? client = null, DiagnosticLog? diagnostics = null) : ICalendarSource
 {
-    const string Select = "Subject,Start,End,Categories,IsOnlineMeeting,OnlineMeeting,OnlineMeetingUrl,ShowAs,ResponseStatus,Location,Organizer,IsAllDay,IsCancelled,Type,WebLink,IsOrganizer,BodyPreview,SeriesMasterId,Sensitivity";
+    const string Select = "Id,Subject,Start,End,Categories,IsOnlineMeeting,OnlineMeeting,OnlineMeetingUrl,ShowAs,ResponseStatus,Location,Organizer,IsAllDay,IsCancelled,Type,WebLink,IsOrganizer,BodyPreview,SeriesMasterId,Sensitivity";
 
     // Broader searches and busy calendars can require paging. This ceiling stops runaway nextLink chains.
     const int MaxEvents = 2000;
@@ -162,6 +162,9 @@ sealed partial class OutlookRestSource(ITokenProvider tokens, HttpClient? client
             foreach (var p in path) { n = n?[p]; if (n == null) return null; }
             return n.GetValueKind() == JsonValueKind.String ? (string?)n : null;
         }
+        var id = MailboxItemId(S("Id"));
+        var webLink = CalendarItemUrl(S("WebLink"));
+        var outlookLink = NewOutlookLink(webLink, id);
         var preview = S("BodyPreview");
         var location = S("Location", "DisplayName");
         var locationUri = S("Location", "LocationUri");
@@ -175,7 +178,7 @@ sealed partial class OutlookRestSource(ITokenProvider tokens, HttpClient? client
             ?? FindJoinUrl(preview);
         var cats = e["Categories"]?.AsArray();
         return new CalendarEvent(
-            Id: S("Id") ?? Guid.NewGuid().ToString(),
+            Id: id,
             Subject: S("Subject") ?? "(No title)",
             Start: Trim(S("Start", "DateTime")),
             End: Trim(S("End", "DateTime")),
@@ -190,7 +193,8 @@ sealed partial class OutlookRestSource(ITokenProvider tokens, HttpClient? client
             IsRecurring: S("Type") is "Occurrence" or "Exception" || S("SeriesMasterId") != null,
             Category: cats is { Count: > 0 } ? (string?)cats[0] : null,
             JoinUrl: join,
-            WebLink: CalendarItemUrl(S("WebLink")),
+            WebLink: string.IsNullOrWhiteSpace(webLink) ? outlookLink : webLink,
+            OutlookLink: outlookLink,
             Preview: preview,
             Sensitivity: S("Sensitivity") ?? "Normal");
     }
@@ -213,6 +217,23 @@ sealed partial class OutlookRestSource(ITokenProvider tokens, HttpClient? client
         var itemId = System.Web.HttpUtility.ParseQueryString(uri.Query)["itemid"];
         return string.IsNullOrEmpty(itemId) ? webLink
             : $"{uri.Scheme}://{uri.Host}/calendar/applink/item/{Uri.EscapeDataString(itemId)}";
+    }
+
+    static string MailboxItemId(string? id) => string.IsNullOrWhiteSpace(id) || id is "." or ".." ? "" : id;
+
+    // Prefer the mailbox item ID in the normalized WebLink. Only pass Outlook calendar items to olk.exe,
+    // never an arbitrary invitation URL or its query string.
+    internal static string? NewOutlookLink(string? webLink, string? id)
+    {
+        if (Uri.TryCreate(webLink, UriKind.Absolute, out var uri)
+            && uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.UserInfo.Length == 0
+            && uri.Host is "outlook.office.com" or "outlook.office365.com" or "outlook.cloud.microsoft"
+            && uri.Segments is ["/", "calendar/", "applink/", "item/", var item]
+            && !item.EndsWith('/'))
+            return uri.GetLeftPart(UriPartial.Path);
+
+        id = MailboxItemId(id);
+        return id.Length == 0 ? null : "https://outlook.office.com/calendar/applink/item/" + Uri.EscapeDataString(id);
     }
 
     // Teams opens an event from its Outlook id, written with URL-safe characters (from #7).

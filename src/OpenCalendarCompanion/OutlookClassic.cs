@@ -12,12 +12,18 @@ internal static class OutlookClassic
     const int AppointmentClass = 26;
     const int AppointmentItem = 1;
 
+    public static void OpenCalendar() => DisplayCalendar(null);
+
     public static void Open(string subject, string start, string end, bool isAllDay)
     {
         var wanted = new AppointmentCandidate("", subject, ParseDate(start), ParseDate(end), isAllDay);
         if (string.IsNullOrWhiteSpace(subject) || wanted.End <= wanted.Start)
             throw new ArgumentException("The selected appointment has invalid details.");
+        DisplayCalendar(wanted);
+    }
 
+    static void DisplayCalendar(AppointmentCandidate? wanted)
+    {
         object? application = null, session = null, folder = null, items = null, filtered = null, selected = null;
         try
         {
@@ -27,6 +33,11 @@ internal static class OutlookClassic
             dynamic mapi = session;
             folder = mapi.GetDefaultFolder(CalendarFolder);
             dynamic calendar = folder;
+            if (wanted == null)
+            {
+                calendar.Display();
+                return;
+            }
             items = calendar.Items;
             dynamic appointments = items;
             appointments.Sort("[Start]");
