@@ -64,15 +64,16 @@ if (host) {
     } else if (m.type === "shown") {
       onShown();
     } else if (m.type === "resumed") {
-      refresh(true);
+      ensure(true, true);
       state.lastTick = Date.now();
     } else if (m.type === "dock") {
       applyDock(m);
     } else if (m.type === "theme") {
       applyTheme(m.theme);
-    } else if (m.type === "teamsAvailable") {
-      state.teamsAvailable = m.available === true;
+    } else if (m.type === "teamsAvailable" || m.type === "outlookAvailable") {
+      state[m.type] = m.available === true;
       if (state.settingsOpen) renderSettings();
+      if (state.menuKind === "more") renderMoreMenu(false);
     } else if (m.type === "keepOpenChanged") {
       setKeepOpen(m.on, false);
     } else if (m.type === "settings") {
@@ -174,6 +175,7 @@ const ICONS = {
   sliders: "M3 5.5a.5.5 0 0 1 .5-.5h3.1a2 2 0 0 1 3.8 0h6.1a.5.5 0 0 1 0 1h-6.1a2 2 0 0 1-3.8 0H3.5a.5.5 0 0 1-.5-.5Zm0 4.5a.5.5 0 0 1 .5-.5h8.1a2 2 0 0 1 3.8 0h1.1a.5.5 0 0 1 0 1h-1.1a2 2 0 0 1-3.8 0H3.5a.5.5 0 0 1-.5-.5Zm.5 4a.5.5 0 0 0 0 1h2.1a2 2 0 0 0 3.8 0h7.1a.5.5 0 0 0 0-1H9.4a2 2 0 0 0-3.8 0H3.5Z",
   palette: "M10 2a8 8 0 1 0 0 16 1.5 1.5 0 0 0 1.4-2.05 1.5 1.5 0 0 1 1.4-2.05h1.7A3.5 3.5 0 0 0 18 10.4C18 5.76 14.42 2 10 2ZM6.5 9a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm2-3a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm3.5 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm2.5 3a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z",
   check: "M15.85 5.65a.5.5 0 0 1 0 .7l-7.25 7.25a.5.5 0 0 1-.7 0L4.15 9.85a.5.5 0 1 1 .7-.7l3.4 3.4 6.9-6.9a.5.5 0 0 1 .7 0Z",
+  clock: "M10 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm0 1a7 7 0 1 1 0 14 7 7 0 0 1 0-14ZM9.5 5.5a.5.5 0 0 1 1 0V10h2.5a.5.5 0 0 1 0 1h-3a.5.5 0 0 1-.5-.5v-5Z",
 };
 function icon(name, cls) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -190,20 +192,76 @@ const $ = (id) => document.getElementById(id);
 function readJson(key, fallback) {
   try { const v = JSON.parse(localStorage.getItem(key)); return Array.isArray(v) ? v : fallback; } catch { return fallback; }
 }
+// Empty colors use the current theme. Resetting stages leaves the meeting and time preferences alone.
+const CLOCK_STAGES = { normal: "Normal", soon: "Soon", now: "Now" };
+const CLOCK_STAGE_DEFAULTS = {
+  normalColor: "", normalFlash: false,
+  soonAt: 5, soonColor: "", soonFlash: true,
+  nowAt: 1, nowColor: "", nowFlash: true,
+};
+const CLOCK_DEFAULTS = {
+  on: true, hours: "system", seconds: false, size: "compact", display: "theme",
+  include: "organizer", before: 10, after: "since", afterMinutes: 5, countdownSeconds: false,
+  ...CLOCK_STAGE_DEFAULTS,
+};
+// The picker and saved preferences share the same allowed values, in display order.
+const CLOCK_CHOICES = {
+  hours: [["system", "Auto"], ["12", "12h"], ["24", "24h"]],
+  size: [["compact", "Compact"], ["large", "Large"]],
+  display: [["theme", "Match theme", "Light or dark, like the app"], ["led", "LED", "Dark display in every theme"]],
+  include: [["accepted", "Accepted", "Accepted only"], ["organizer", "+ Mine", "Accepted and ones you organize"],
+    ["tentative", "+ Tentative", "Also tentative and unanswered"]],
+  after: [["off", "Off", "Back to the clock at the start"], ["since", "Since start", "Minutes since the start"],
+    ["until", "Until end", "Minutes left to the end"]],
+};
+const CLOCK_LIMITS = { before: [0, 60], afterMinutes: [1, 60], soonAt: [0, 60], nowAt: [0, 60] };
+function cleanClock(saved, base = CLOCK_DEFAULTS) {
+  const out = { ...base };
+  if (!saved || typeof saved !== "object") return out;
+  for (const [key, fallback] of Object.entries(CLOCK_DEFAULTS)) {
+    const v = saved[key], choices = CLOCK_CHOICES[key];
+    if (typeof v !== typeof fallback || (choices && !choices.some(([value]) => value === v))) continue;
+    if (CLOCK_LIMITS[key]) {
+      const [min, max] = CLOCK_LIMITS[key];
+      if (Number.isFinite(v)) out[key] = Math.min(max, Math.max(min, Math.round(v)));
+    } else if (key.endsWith("Color")) {
+      if (/^(#[0-9a-f]{6})?$/i.test(v)) out[key] = v.toLowerCase();
+    } else out[key] = v;
+  }
+  // Keep the side the user just edited. If both were saved out of order, cap Now at Soon.
+  if (out.nowAt > out.soonAt) {
+    if (saved.soonAt === undefined) out.soonAt = out.nowAt;
+    else out.nowAt = out.soonAt;
+  }
+  return out;
+}
+function readClock() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("clock"));
+    // Earlier builds omitted "on" when the clock was off. Keep that choice on upgrade.
+    if (saved && typeof saved === "object" && !("on" in saved)) saved.on = false;
+    return cleanClock(saved);
+  } catch { return cleanClock(null); }
+}
+
 const weekStartsMonday = localStorage.getItem("weekStartsMonday") === "true";
 const state = {
   selected: startOfDay(new Date()),
   view: localStorage.getItem("view") === "agenda" ? "agenda" : "day",
   weekStartsMonday,
   showWeekNumbers: weekStartsMonday && localStorage.getItem("showWeekNumbers") === "true",
-  opener: ["classic", "teams"].includes(localStorage.getItem("appointmentOpener")) ? localStorage.getItem("appointmentOpener") : "web",
+  opener: ["outlook", "classic", "teams"].includes(localStorage.getItem("appointmentOpener")) ? localStorage.getItem("appointmentOpener") : "web",
+  outlookAvailable: false,
   teamsAvailable: false,
   keepOpen: localStorage.getItem("keepOpen") === "true",
   theme: "system",
   showAllDay: localStorage.getItem("showAllDay") !== "false",
   showFocusTime: localStorage.getItem("showFocusTime") !== "false",
   showWeekends: localStorage.getItem("showWeekends") !== "false",
+  clock: readClock(),
   range: null,          // { start, end } currently loaded
+  verifiedRange: null,  // portion of the loaded range refreshed most recently
+  clockWindow: null,    // verified events around now, independent of the selected week
   events: [],
   isPartial: false,
   categories: {},
@@ -231,6 +289,7 @@ function parseEvent(e) {
 }
 
 const FRESH_FOR = 5 * 60000;
+const AGENDA_DAYS = 14;
 function canJoin(ev) {
   return !!state.loadedAt && !state.loading && state.error === null &&
     !ev.isCancelled && ev.response !== "Declined" &&
@@ -238,13 +297,35 @@ function canJoin(ev) {
     Date.now() - state.lastTick < 90000;
 }
 
-async function ensure(force = false) {
-  const need = { start: weekStart(state.selected), end: addDays(weekStart(state.selected), 15) };
-  const r = state.range;
-  const covered = r && need.start >= r.start && need.end <= r.end;
-  if (!force && covered) return;
-  const range = { start: addDays(need.start, -7), end: addDays(need.start, 35) };
-  const req = load(range.start, range.end);
+function calendarRange() {
+  const week = weekStart(state.selected);
+  const range = { start: week, end: addDays(week, 7) };
+  if (state.view === "agenda") range.end = addDays(state.selected, AGENDA_DAYS);
+
+  // Keep today's Up Next when today was inside the old prefetch window, without loading the rest of that window.
+  const today = startOfDay(new Date());
+  if (today >= addDays(week, -7) && today < addDays(week, 35)) {
+    if (today < range.start) range.start = today;
+    if (today >= range.end) range.end = addDays(today, 1);
+  }
+  return range;
+}
+
+async function ensure(force = false, preferToday = false) {
+  const range = calendarRange();
+  const covers = (outer, inner) => outer && inner.start >= outer.start && inner.end <= outer.end;
+  const covered = covers(state.range, range);
+  const today = startOfDay(new Date());
+  const day = { start: today, end: addDays(today, 1) };
+  const showingToday = covered && state.view === "day" && !state.query && sameDay(state.selected, today);
+  if (!force) {
+    const loading = state.loading;
+    if (loading ? covers(loading.range, range) || (showingToday && covers(loading.range, day) && loading.todayOnly)
+      : covered && covers(state.verifiedRange, showingToday ? day : range)) return;
+  }
+  const todayOnly = preferToday && showingToday;
+  const requested = todayOnly ? day : range;
+  const req = { range: requested, todayOnly, promise: load(requested.start, requested.end) };
   state.loading = req;
   state.refreshVersion++;
   state.search = null;
@@ -254,11 +335,21 @@ async function ensure(force = false) {
   render(false);
   const slow = setTimeout(() => { if (state.loading === req && !state.loadedAt) showStatus("Signing in to Microsoft 365…"); }, 1500);
   try {
-    const data = await req;
+    const data = await req.promise;
     if (state.loading !== req) return;
-    state.range = range;
-    state.events = data.events.map(parseEvent);
-    state.isPartial = data.isPartial;
+    const events = data.events.map(parseEvent);
+    if (todayOnly) {
+      // Other days keep their busy dots, but their old refresh version still blocks Join and Copy.
+      state.events = state.events.filter((ev) => ev.s >= day.end || ev.e <= day.start).concat(events);
+      state.isPartial ||= data.isPartial;
+    } else {
+      state.range = range;
+      state.events = events;
+      state.isPartial = data.isPartial;
+    }
+    state.verifiedRange = requested;
+    // Do not include tomorrow's stale busy dots after a today-only refresh.
+    if (covers(requested, day)) state.clockWindow = { ...requested, version: state.refreshVersion, events };
     state.categories = data.categories || {};
     if (Array.isArray(data.calendars) && data.calendars.length) {
       state.calendars = data.calendars;
@@ -287,7 +378,7 @@ function refresh(force) {
 function onShown() {
   if (Date.now() - state.lastShown > 10 * 60000) select(startOfDay(new Date()), false);
   state.lastShown = Date.now();
-  if (!state.loading && Date.now() - state.loadedAt > 60000) ensure(true);
+  if (!state.loading && Date.now() - state.loadedAt > 60000) ensure(true, true);
   state.lastTick = Date.now();
   render(true);
 }
@@ -388,6 +479,7 @@ function render(scroll) {
   if (state.query) renderSearch();
   else if (state.view === "agenda" && !state.mini) renderAgenda(scroll);
   else renderDay(scroll);
+  renderClock();
   renderUpNext();
 }
 
@@ -643,6 +735,15 @@ function layoutColumns(items) {
   if (cluster.length) flush();
 }
 
+const agendaResponses = new Map([
+  ["Accepted", "Accepted"], ["TentativelyAccepted", "Tentatively accepted"],
+  ["NotResponded", "Not responded"], ["Declined", "Declined"],
+]);
+const agendaAvailability = new Map([
+  ["Free", "Free"], ["Tentative", "Tentative"], ["Busy", "Busy"],
+  ["Oof", "Out of office"], ["WorkingElsewhere", "Working elsewhere"],
+]);
+
 function agendaList(groups, emptyText) {
   const wrap = h("div", { class: "agenda" });
   const today = startOfDay(new Date());
@@ -652,12 +753,16 @@ function agendaList(groups, emptyText) {
     wrap.append(h("div", { class: "ag-day" + (sameDay(day, today) ? " today" : "") }, label));
     for (const ev of list) {
       const time = ev.isAllDay ? "All day" : fmtTime.format(ev.s);
+      const response = !ev.isOrganizer && agendaResponses.get(ev.response);
+      const availability = agendaAvailability.get(ev.showAs);
+      const status = [response && `Response: ${response}`, availability && `Show as: ${availability}`].filter(Boolean).join(" · ");
       wrap.append(attachTooltip(h("div", { class: ["ag-item", ...statusClasses(ev)].join(" "), role: "button", tabindex: 0, style: colorVars(ev),
         onclick: () => openEvent(ev), oncontextmenu: (e) => eventMenu(e, ev), onkeydown: (e) => { if (e.key === "Enter") openEvent(ev); } },
         h("div", { class: "ag-time" }, time, ev.isAllDay ? null : h("div", { class: "sub" }, fmtTime.format(ev.e))),
         h("div", { class: "ag-bar" }),
         h("div", { class: "ag-body" }, h("div", { class: "t" }, sensitivityIcon(ev), ev.subject),
-          details(ev).length ? h("div", { class: "sub" }, details(ev).join(" · ")) : null),
+          details(ev).length ? h("div", { class: "sub" }, details(ev).join(" · ")) : null,
+          status ? h("div", { class: "ag-status" }, status) : null),
         ev.joinUrl ? joinButton(ev) : null), ev));
     }
   }
@@ -668,7 +773,7 @@ function agendaList(groups, emptyText) {
 function renderAgenda(scroll) {
   $("allDay").replaceChildren();
   const groups = [];
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < AGENDA_DAYS; i++) {
     const d = addDays(state.selected, i);
     groups.push([d, eventsOn(d).sort((a, b) => b.isAllDay - a.isAllDay || a.s - b.s)]);
   }
@@ -729,17 +834,208 @@ function duration(ms) {
 }
 
 function renderUpNext() {
-  const el = $("upNext"), ev = state.query ? null : upcoming();
+  // While the clock counts down to a meeting it already names it and joins it, so Up Next steps aside.
+  const el = $("upNext"), ev = state.query || clockView?.ev ? null : upcoming();
   if (!ev || ev.s - new Date() > 4 * 3600000) { el.hidden = true; return; }
   const started = ev.s <= new Date();
   el.replaceChildren(h("span", { class: "label" }, started ? "Now" : "Up next"),
     h("span", { class: "subject" }, ev.subject),
     ...(started ? [] : [h("span", { class: "when" }, `Starts in ${duration(ev.s - new Date())}`)]));
   el.onclick = () => (ev.joinUrl ? join(ev) : openEvent(ev));
-  el.disabled = !!ev.joinUrl && !canJoin(ev);
+  el.disabled = ev.joinUrl ? !canJoin(ev) : !eventOpener(ev);
   el.setAttribute("aria-label", `${ev.joinUrl ? "Join" : "Open"} ${ev.subject}`);
   attachTooltip(el, ev);
   el.hidden = false;
+}
+
+// ---------- clock & meeting countdown ----------
+// Count only accepted meetings and the additional groups chosen in Settings.
+function countsForClock(ev, include) {
+  if (ev.isAllDay || ev.isCancelled || ev.response === "Declined" || ev.showAs === "Free" || isInsightsBlock(ev)) return false;
+  if (ev.isOrganizer) return include !== "accepted";
+  if (ev.response === "Accepted") return true;
+  return include === "tentative" &&
+    (ev.response === "TentativelyAccepted" || ev.response === "NotResponded" || ev.showAs === "Tentative");
+}
+
+// A short top dock gives priority to the existing controls and Up Next.
+function clockShown() {
+  return state.clock.on && !state.settingsOpen && !state.mini && !(state.dock.side === "top" && innerHeight < 216);
+}
+
+// Reuse the calendar response when it includes today. For distant weeks fetch just today,
+// once per completed refresh. The previous countdown stays visible but fails canJoin's version check.
+async function loadClockDay(day, version) {
+  const previous = state.clockWindow;
+  const keep = previous && previous.version !== version;
+  const request = { ...day, version, events: keep ? previous.events : [] };
+  state.clockWindow = request;
+  try {
+    const data = await load(day.start, day.end);
+    if (state.clockWindow !== request || state.refreshVersion !== version) return;
+    request.events = data.events.map(parseEvent);
+    // Keep verified meetings usable and warn once until a complete refresh succeeds.
+    request.incomplete = !!(data.isPartial || data.failedCalendars?.length);
+    if (request.incomplete && !previous?.incomplete && state.clock.on) {
+      toast("The countdown may miss meetings. Check Outlook.");
+    }
+  } catch {
+    if (state.clockWindow !== request || state.refreshVersion !== version) return;
+    request.events = [];
+    toast("Couldn't refresh the meeting countdown.");
+  }
+  renderClock();
+  renderUpNext();
+}
+
+function clockWindow(now) {
+  const win = state.clockWindow;
+  if (state.loadedAt && !state.loading && state.error === null &&
+      (win?.version !== state.refreshVersion || now < win.start || now >= win.end)) {
+    const start = startOfDay(new Date(now));
+    loadClockDay({ start, end: addDays(start, 1) }, state.refreshVersion);
+  }
+  return state.clockWindow;
+}
+
+// The earliest upcoming meeting takes priority over a running one once it enters the countdown.
+function clockMeeting(now, c, wall) {
+  const win = clockWindow(now);
+  if (!win) return { wakeAt: wall };
+  let next, running;
+  // Anything later cannot enter the countdown before the next wall-clock tick.
+  const horizon = wall + c.before * 60000;
+  const since = c.after === "since" ? now - c.afterMinutes * 60000 : -Infinity;
+  for (const ev of win.events) {
+    if (ev.e <= now || ev.s > horizon || ev.s >= win.end || !countsForClock(ev, c.include)) continue;
+    if (ev.s > now) {
+      if (!next || ev.s < next.s) next = ev;
+    } else if (c.after !== "off" && ev.s > since && (!running || ev.s > running.s)) running = ev;
+  }
+  const entry = next ? next.s - c.before * 60000 : Infinity;
+  return entry <= now ? { ev: next, wakeAt: +next.s } : { ev: running, wakeAt: entry };
+}
+
+// Meetings need not start on a whole minute. Track the next change relative to the
+// meeting as well as the wall clock, including entry when only the time is showing.
+function clockFrame(now, c) {
+  const minute = 60000;
+  const step = c.seconds ? 1000 : minute;
+  const wall = now + step - now % step;
+  if (!c.before && c.after === "off") return { wakeAt: wall };
+  const { ev, wakeAt } = clockMeeting(now, c, wall);
+  if (!ev) return { wakeAt: Math.min(wall, wakeAt) };
+  const phase = ev.s > now ? "before" : c.after;
+  const ms = phase === "until" ? ev.e - now : Math.abs(ev.s - now);
+  const stage = phase === "since" || ms <= c.nowAt * minute ? "now" : ms <= c.soonAt * minute ? "soon" : "normal";
+  const unit = c.countdownSeconds || ms <= minute ? 1000 : minute;
+  const change = phase === "since" ? unit - ms % unit : ms % unit || unit;
+  return { cd: { ev, phase, ms, stage }, wakeAt: Math.min(wall, wakeAt, +ev.e, now + change) };
+}
+
+// Round time remaining up and elapsed time down. Build both labels from the same amount.
+function countdownText({ phase, ms }, seconds) {
+  const precise = seconds || ms < 60000;
+  const round = phase === "since" ? Math.floor : Math.ceil;
+  const n = round(ms / (precise ? 1000 : 60000));
+  const amount = precise ? `${Math.floor(n / 60)}:${pad(n % 60)}` : String(n);
+  const duration = precise ? amount : `${amount} min`;
+  const unit = precise ? "" : "min";
+  if (phase === "until") return { digits: amount, unit: precise ? "left" : "min left", label: `ends in ${duration}` };
+  if (phase === "since") return { digits: "+" + amount, unit, label: `started ${duration} ago` };
+  return { digits: "−" + amount, unit, label: `starts in ${duration}` };
+}
+
+let clockFmt = null, clockFmtKey = "";
+// The time in big digits with any AM/PM set apart, so the period can sit small beside them.
+function clockTime(d) {
+  const { hours, seconds } = state.clock, key = `${hours}|${seconds}`;
+  if (key !== clockFmtKey) {
+    clockFmt = fmt({ hour: "numeric", minute: "2-digit", second: seconds ? "2-digit" : undefined,
+      hour12: hours === "system" ? undefined : hours === "12" });
+    clockFmtKey = key;
+  }
+  const parts = clockFmt.formatToParts(d);
+  const digits = parts.filter((p) => p.type !== "dayPeriod").map((p) => p.value).join("").trim();
+  const unit = parts.find((p) => p.type === "dayPeriod")?.value || "";
+  return { digits, unit, formatted: unit ? `${digits} ${unit}` : digits };
+}
+
+const setText = (el, text) => { if (el && el.textContent !== text) el.textContent = text; };
+
+function buildClockFace(key, cd) {
+  const part = (name) => h("span", { class: "clock-" + name });
+  const main = part("main"), unit = part("unit");
+  const digits = h("span", { class: "clock-digits" }, main, unit);
+  if (!cd) return { key, main, unit, face: h("div", { class: "clock-face" }, digits) };
+
+  const time = part("time"), subject = part("subject");
+  const action = h("span", { class: "clock-join", "aria-hidden": "true" }, icon("video"), "Join");
+  const view = { key, main, unit, time, subject, action };
+  view.face = h("button", { class: "clock-face", type: "button",
+    onclick: () => view.ev.joinUrl ? join(view.ev) : openEvent(view.ev) },
+    digits, h("span", { class: "clock-meta" }, time, subject, action));
+  return view;
+}
+
+let clockView = null, clockTimer = 0;
+function clockTick() {
+  clockTimer = 0;
+  const wasCounting = !!clockView?.ev;
+  renderClock();
+  if (wasCounting !== !!clockView?.ev) renderUpNext();
+}
+
+// The same meeting can acquire a new subject or link on refresh. Keep the click target
+// tied to the event on screen until the next render.
+function updateClockMeeting(view, ev, time, label) {
+  const { face } = view;
+  setText(view.time, time);
+  if (view.ev !== ev) {
+    view.ev = ev;
+    view.subject.replaceChildren(...[sensitivityIcon(ev), ev.subject].filter(Boolean));
+    view.action.hidden = !ev.joinUrl;
+    attachTooltip(face, ev);
+  }
+  face.disabled = !!ev.joinUrl && !canJoin(ev);
+  const title = ev.subject + (isSensitive(ev) ? `, ${ev.sensitivity}` : "");
+  face.setAttribute("aria-label", `${ev.joinUrl ? "Join" : "Open"} ${title}, ${label}`);
+}
+
+function renderClock() {
+  clearTimeout(clockTimer);
+  clockTimer = 0;
+  const el = $("clock"), c = state.clock;
+  const now = new Date(), shown = clockShown();
+  const { cd, wakeAt } = shown ? clockFrame(now.getTime(), c) : {};
+  const key = cd ? `${cd.ev.id}|${cd.ev.start}|${cd.phase}` : "clock";
+  if (clockView && (!shown || key !== clockView.key)) {
+    if (ttTarget === clockView.face) hideTooltip();
+    clockView = null;
+    if (!shown) el.replaceChildren();
+  }
+
+  // Keep the correct palette for the Settings color pickers even while hidden.
+  const stage = cd?.stage || "normal";
+  const size = state.dock.side === "top" && innerHeight < 256 ? "compact" : c.size;
+  const cls = ["clock", size, c.display === "led" && "led", `stage-${stage}`, cd && "counting",
+    cd && c[`${stage}Flash`] && "flash"].filter(Boolean).join(" ");
+  if (el.className !== cls) el.className = cls;
+  el.hidden = !shown;
+  if (!shown) return;
+
+  if (!clockView) {
+    clockView = buildClockFace(key, cd);
+    el.replaceChildren(clockView.face);
+  }
+  const time = clockTime(now), text = cd ? countdownText(cd, c.countdownSeconds) : time;
+  setText(clockView.main, text.digits);
+  setText(clockView.unit, text.unit);
+  if (cd) updateClockMeeting(clockView, cd.ev, time.formatted, text.label);
+  el.style.setProperty("--clock-color", c[`${stage}Color`] || `var(--clock-${stage})`);
+
+  // Aim just past the boundary even when rendering took a few milliseconds.
+  clockTimer = setTimeout(clockTick, Math.max(0, wakeAt - Date.now()) + 5);
 }
 
 // ---------- tooltips ----------
@@ -866,12 +1162,18 @@ function join(ev) {
   }
   send({ type: "join", url: ev.joinUrl });
 }
-// Teams is offered only when its desktop app is installed; otherwise a saved Teams choice opens the web.
-const eventOpener = () => state.opener === "teams" && !state.teamsAvailable ? "web" : state.opener;
+// Keep the selected appointment even when Outlook is unavailable and the effective opener is Web.
+const eventLink = (ev) => state.opener === "outlook" ? ev.outlookLink : ev.webLink;
+function eventOpener(ev) {
+  if (ev && !eventLink(ev) && !ev.id && state.opener !== "classic") return null;
+  if (state.opener === "teams" && !state.teamsAvailable) return "web";
+  if (state.opener === "outlook" && !state.outlookAvailable) return "web";
+  return state.opener;
+}
 function openEvent(ev) {
-  const opener = eventOpener();
-  if (opener === "web" && !ev.webLink) return;
-  send({ type: "openEvent", opener, id: ev.id, subject: ev.subject, start: ev.start, end: ev.end, isAllDay: ev.isAllDay, webLink: ev.webLink });
+  const opener = eventOpener(ev);
+  if (!opener) { toast("No link is available for this event."); return; }
+  send({ type: "openEvent", opener, id: ev.id, subject: ev.subject, start: ev.start, end: ev.end, isAllDay: ev.isAllDay, webLink: eventLink(ev) });
 }
 function setOpener(opener) {
   state.opener = opener;
@@ -924,13 +1226,47 @@ function toggleCalendar(id) {
   ensure(true);
 }
 
+// Save the on/off choice explicitly so a future default change preserves it.
+function saveClock(patch) {
+  const next = cleanClock(patch, state.clock);
+  const changed = Object.entries(next).filter(([k, v]) => k === "on" || v !== CLOCK_DEFAULTS[k]);
+  try { localStorage.setItem("clock", JSON.stringify(Object.fromEntries(changed))); }
+  catch (err) {
+    console.error(err);
+    toast("Couldn't save clock settings.");
+    return false;
+  }
+  state.clock = next;
+  return true;
+}
+
+function setClock(patch) {
+  if (!saveClock(patch)) return;
+  renderClock();
+  if (state.settingsOpen) renderSettings();
+  else renderUpNext();
+}
+
+// Keep the focused input in place, including after a failed save. Thresholds can move together.
+function editClockInput(key, input, value) {
+  saveClock({ [key]: value });
+  input.value = state.clock[key] === "" ? input.defaultValue : String(state.clock[key]);
+  const group = $("settingsView").querySelector('[data-exp="clock"]');
+  setText(group.querySelector(".exp-sub"), clockSummary());
+  for (const stage of Object.keys(CLOCK_STAGES)) {
+    setText(group.querySelector(`[data-clock-hint="${stage}"]`), clockStageHint(stage));
+    const at = group.querySelector(`[data-setting="clock-${stage}At"]`);
+    if (at && at !== input) at.value = String(state.clock[`${stage}At`]);
+  }
+}
+
 const setDock = (side, autoHide = state.dock.autoHide) => send({ type: "dock", side, autoHide });
 const setDockCompact = (on) => send({ type: "dockCompact", on });
 const setTheme = (theme) => send({ type: "theme", theme });
 
 // ---------- settings summaries & in-app Settings view ----------
 const THEME_NAMES = { system: "Match Windows", light: "Light", dark: "Dark", christmas: "Christmas", pride: "Pride" };
-const OPENER_NAMES = { web: "Outlook Web", classic: "Outlook Classic", teams: "Microsoft Teams" };
+const OPENER_NAMES = { web: "Outlook Web", outlook: "Outlook", classic: "Outlook Classic", teams: "Microsoft Teams" };
 
 function dockShort() {
   if (!state.dock.side) return "Popup";
@@ -956,6 +1292,84 @@ function displaySummary() {
   if (state.showWeekNumbers) parts.push("ISO weeks");
   return parts.join(" · ");
 }
+function clockSummary() {
+  const c = state.clock;
+  if (!c.on) return "Off";
+  const parts = [{ system: "Windows time format", 12: "12-hour", 24: "24-hour" }[c.hours]];
+  if (c.before) parts.push(`${c.before} min before`);
+  if (c.after === "since") parts.push(`${c.afterMinutes} min after`);
+  else if (c.after === "until") parts.push("Until end");
+  if (!c.before && c.after === "off") parts.push("No countdown");
+  return parts.join(" · ");
+}
+
+function clockStageHint(stage) {
+  const c = state.clock;
+  let when = "Before the other stages";
+  if (stage === "soon") when = c.soonAt === c.nowAt ? "Skipped when Soon and Now match" : `From ${c.soonAt} min to go`;
+  if (stage === "now") when = `From ${c.nowAt} min to go` + (c.after === "since" ? ", and once started" : "");
+  return `${when} · ${c[`${stage}Color`] ? "Custom color" : "Theme color"}`;
+}
+
+function clockSettingsRows(switchRow) {
+  const c = state.clock;
+  const toggle = (key, label, hint = null, cls = "") =>
+    switchRow(`clock-${key}`, label, hint, c[key], () => setClock({ [key]: !state.clock[key] }), cls);
+  const show = toggle("on", "Show clock", "Counts down to your next meeting");
+  if (!c.on) return [show];
+
+  const heading = (label) => h("div", { class: "exp-block compact-bottom" }, h("span", { class: "exp-block-label" }, label));
+  const caption = (label, hint, stage) => h("span", { class: "exp-row-text" }, h("span", null, label),
+    hint && h("span", { class: "exp-hint", "data-clock-hint": stage }, hint));
+  const choice = (key, label, cls = "") => {
+    const options = CLOCK_CHOICES[key];
+    const [, , hint] = options.find(([value]) => value === c[key]);
+    return h("div", { class: `exp-row ${cls}`.trim() }, caption(label, hint),
+      h("div", { class: "seg-bar clock-seg", role: "group", "aria-label": label },
+        options.map(([value, text]) => h("button", { type: "button", "data-setting": `clock-${key}-${value}`,
+          "aria-pressed": String(c[key] === value), onclick: () => setClock({ [key]: value }) }, text))));
+  };
+  const minutes = (key, label) => {
+    const [min, max] = CLOCK_LIMITS[key];
+    return [h("input", { class: "num-input", type: "number", inputmode: "numeric", min, max, step: "1",
+      value: String(c[key]), "data-setting": `clock-${key}`, "aria-label": label,
+      onchange: ({ target }) => editClockInput(key, target, target.value === "" ? NaN : Number(target.value)) }),
+    h("span", { class: "exp-hint" }, "min")];
+  };
+  const numberRow = (key, label, hint, cls = "") => h("label", { class: `exp-row ${cls}`.trim() },
+    caption(label, hint), h("span", { class: "exp-ctl" }, minutes(key, label)));
+
+  const palette = getComputedStyle($("clock"));
+  const stageRows = ([stage, label]) => {
+    const key = `${stage}Color`, shade = palette.getPropertyValue(`--clock-${stage}`).trim();
+    return [
+      h("div", { class: "exp-row" }, caption(label, clockStageHint(stage), stage),
+        h("span", { class: "exp-ctl" },
+          stage === "normal" ? null : minutes(`${stage}At`, `${label} from, minutes`),
+          h("input", { class: "color-input", type: "color", value: c[key] || shade, "data-setting": `clock-${key}`,
+            "aria-label": `${label} color`, onchange: ({ target }) => editClockInput(key, target, target.value) }))),
+      toggle(`${stage}Flash`, `Flash during ${label}`, null, "nested"),
+    ];
+  };
+
+  return [
+    show,
+    choice("hours", "Time format", "nested"),
+    toggle("seconds", "Show seconds", null, "nested"),
+    choice("size", "Size", "nested"),
+    choice("display", "Style", "nested"),
+    heading("Meeting countdown"),
+    choice("include", "Meetings", "after-label"),
+    numberRow("before", "Before the start", "0 turns it off"),
+    choice("after", "Once started"),
+    c.after === "since" && numberRow("afterMinutes", "Keep counting for", "Then back to the clock", "nested"),
+    toggle("countdownSeconds", "Always show seconds", "Otherwise only in the last minute"),
+    heading("Colors & flashing"),
+    Object.entries(CLOCK_STAGES).map(stageRows),
+    h("button", { class: "exp-row interactive", type: "button", "data-setting": "clock-reset",
+      onclick: () => setClock(CLOCK_STAGE_DEFAULTS) }, h("span", null, "Reset colors & flashing")),
+  ];
+}
 
 function showSettings(on, returnFocus = true) {
   hideMenu();
@@ -976,6 +1390,7 @@ function showSettings(on, returnFocus = true) {
   const el = $("settingsView");
   if (el) el.hidden = !state.settingsOpen;
   if (state.settingsOpen) {
+    renderClock();
     renderSettings();
     el?.querySelector?.("button")?.focus();
   } else {
@@ -1004,11 +1419,11 @@ function toggleSettingGroup(id) {
   }
 }
 
-function findButton(root, predicate) {
+function findControl(root, predicate) {
   for (const child of root?.children || []) {
     if (typeof child !== "object") continue;
-    if (child.tagName === "BUTTON" && predicate(child)) return child;
-    const found = findButton(child, predicate);
+    if ((child.tagName === "BUTTON" || child.tagName === "INPUT") && predicate(child)) return child;
+    const found = findControl(child, predicate);
     if (found) return found;
   }
 }
@@ -1074,7 +1489,11 @@ function renderSettings(focusKey = null) {
         state.showWeekNumbers, toggleWeekNumbers, "nested") : null,
   ]));
 
-  // 3. Window & docking (mini-monitor placement diagrams + contextual behavior)
+  // 3. Clock & countdown
+  stack.append(exp("clock", "clock", "Clock", clockSummary(),
+    state.expandedSettings.has("clock") ? clockSettingsRows(switchRow) : null));
+
+  // 4. Window & docking (mini-monitor placement diagrams + contextual behavior)
   const dockCard = (val, label, cls) => h("button", {
     class: "dock-diag-btn", type: "button", "data-setting": `dock-${cls}`,
     "aria-pressed": String(state.dock.side === val), onclick: () => setDock(val),
@@ -1102,12 +1521,13 @@ function renderSettings(focusKey = null) {
         ],
   ]));
 
-  // 4. App & appearance (opener radio rows + visual theme swatches)
+  // 5. App & appearance (opener radio rows + visual theme swatches)
   const currentOpener = eventOpener();
   const openers = [
-    ["web", "Outlook Web", "Opens in your default browser"],
-    ["classic", "Outlook Classic", "Falls back to web if appointment isn't found"],
-    state.teamsAvailable && ["teams", "Microsoft Teams", "Opens in the desktop Teams app"],
+    ["web", "Opens in your default browser"],
+    state.outlookAvailable && ["outlook", "Opens existing events in the app. New events open on the web."],
+    ["classic", "Falls back to web if appointment isn't found"],
+    state.teamsAvailable && ["teams", "Opens in the desktop Teams app"],
   ].filter(Boolean);
   const onOpenerKey = (e) => {
     const dir = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;
@@ -1133,12 +1553,12 @@ function renderSettings(focusKey = null) {
       h("div", { class: "exp-block compact-bottom" },
         h("span", { class: "exp-block-label" }, "Open events in")),
       h("div", { role: "radiogroup", "aria-label": "Open events in", onkeydown: onOpenerKey },
-        openers.map(([val, label, hint], idx) =>
+        openers.map(([val, hint], idx) =>
           h("button", { class: "exp-row interactive" + (idx === 0 ? " after-label" : ""), type: "button",
             role: "radio", "aria-checked": String(currentOpener === val),
             tabindex: currentOpener === val ? "0" : "-1", "data-setting": `opener-${val}`,
             onclick: () => setOpener(val) },
-            h("span", { class: "exp-row-text" }, h("span", null, label), h("span", { class: "exp-hint" }, hint)),
+            h("span", { class: "exp-row-text" }, h("span", null, OPENER_NAMES[val]), h("span", { class: "exp-hint" }, hint)),
             h("span", { class: "radio-dot" + (currentOpener === val ? " on" : ""), "aria-hidden": "true" })))),
       h("div", { class: "exp-block" },
         h("span", { class: "exp-block-label" }, "Theme"),
@@ -1163,11 +1583,11 @@ function renderSettings(focusKey = null) {
     stack);
 
   if (focusedCalId) {
-    (findButton(el, (b) => b.getAttribute?.("data-cal-id") === focusedCalId)
-      || findButton(el, (b) => b.getAttribute?.("data-setting") === "exp-calendars")
-      || findButton(el, (b) => b.getAttribute?.("data-setting") === "back"))?.focus();
+    (findControl(el, (b) => b.getAttribute?.("data-cal-id") === focusedCalId)
+      || findControl(el, (b) => b.getAttribute?.("data-setting") === "exp-calendars")
+      || findControl(el, (b) => b.getAttribute?.("data-setting") === "back"))?.focus();
   } else if (focused) {
-    findButton(el, (b) => b.getAttribute?.("data-setting") === focused)?.focus();
+    findControl(el, (b) => b.getAttribute?.("data-setting") === focused)?.focus();
   }
 }
 
@@ -1199,6 +1619,7 @@ function showMenu(x, y, items) {
   el.replaceChildren(...items.filter(Boolean).map((it) => it === "-" ? h("hr") :
     h("button", { role: "menuitem", ...it[2], disabled: !it[1],
       onclick: it[1] && (() => { hideMenu(); it[1](); }) }, it[0])));
+  if (!el.children.length) { hideMenu(); return; }
   positionMenu(el, x, y);
   el.querySelector("button")?.focus();
 }
@@ -1244,9 +1665,11 @@ function renderMoreMenu(focus = true) {
         row({ key: "dock-autohide", label: "Auto-hide at edge", sw: state.dock.autoHide, onclick: () => setDock(state.dock.side, !state.dock.autoHide) }),
       ].filter(Boolean) : []));
   } else {
+    const opener = eventOpener();
     el.replaceChildren(
       row({ key: "refresh", ic: "recur", label: "Refresh", onclick: () => { hideMenu(); refresh(true); } }),
-      row({ key: "open-web", ic: "ext", label: "Open Outlook Web", onclick: () => { hideMenu(); send({ type: "open", url: "https://outlook.office.com/calendar/" }); } }),
+      row({ key: "open-calendar", ic: "ext", label: `Open ${OPENER_NAMES[opener]}`,
+        onclick: () => { hideMenu(); send({ type: "openCalendar", opener }); } }),
       h("hr"),
       row({ key: "keep-open", ic: "pin", label: "Keep open", sw: state.keepOpen, onclick: toggleKeepOpen }),
       row({ key: "docking", ic: "dock", label: "Docking", value: dockShort(), chevron: true, hasPopup: true,
@@ -1276,13 +1699,15 @@ function hideMenu() {
 function eventMenu(e, ev) {
   e.preventDefault();
   if (needsPeek()) { const { clientX, clientY } = e; peek(() => eventMenu({ preventDefault() {}, clientX, clientY }, ev)); return; }
+  const opener = eventOpener(ev);
+  const app = opener === "teams" ? "Teams" : OPENER_NAMES.outlook;
   showMenu(e.clientX, e.clientY, [
     ev.joinUrl && ["Join", canJoin(ev) ? () => join(ev) : null],
     ev.joinUrl && ["Copy meeting link", canJoin(ev) ? () => {
       if (!canJoin(ev)) { toast("Refresh your calendar successfully before copying this meeting link."); return; }
       send({ type: "copy", text: ev.joinUrl }); toast("Join link copied");
     } : null],
-    (ev.webLink || eventOpener() !== "web") && [eventOpener() === "teams" ? "Open in Teams" : "Open in Outlook", () => openEvent(ev)],
+    opener && [`Open in ${app}`, () => openEvent(ev)],
     ev.organizerEmail && !ev.isOrganizer && ["Email organizer", () => send({ type: "mail", to: ev.organizerEmail, subject: ev.subject })],
   ]);
 }
@@ -1291,7 +1716,11 @@ function eventMenu(e, ev) {
 $("today").onclick = () => { $("search").value = ""; state.query = ""; select(new Date()); };
 $("prevWeek").onclick = () => select(addDays(state.selected, -7));
 $("nextWeek").onclick = () => select(addDays(state.selected, 7));
-$("newEvent").onclick = () => send({ type: "newEvent", opener: eventOpener() });
+$("newEvent").onclick = () => {
+  // New Outlook's compose app link opens the calendar, not a blank event editor.
+  const opener = eventOpener();
+  send({ type: "newEvent", opener: opener === "outlook" ? "web" : opener });
+};
 
 // Compact top bar: one row while collapsed. Menus and the month picker need room, so the host briefly
 // "peeks" the bar open over other windows and it folds back when the mouse leaves.
@@ -1340,6 +1769,14 @@ function unpeekSoon() {
 document.documentElement.addEventListener("mouseleave", unpeekSoon);
 document.documentElement.addEventListener("mouseenter", () => clearTimeout(unpeekTimer));
 $("dock").onclick = () => setDock(state.dock.side ? "" : "right");
+$("disableClock").onclick = () => {
+  hideTooltip();
+  setClock({ on: false });
+  if (!state.clock.on) {
+    $("more").focus();
+    toast("Clock off. Turn it back on in Settings → Clock.");
+  }
+};
 // Drag the header (not its buttons) to move the window; moving an undocked popup turns on Keep open.
 $("top").addEventListener("mousedown", (e) => {
   if (e.button === 0 && !e.target.closest("button")) send({ type: "drag" });
@@ -1354,7 +1791,7 @@ $("dateHeading").onclick = () => {
 $("viewBtn").onclick = (e) => {
   if (!$("menu").hidden) { hideMenu(); return; }
   const r = e.currentTarget.getBoundingClientRect();
-  const setView = (v) => { state.view = v; localStorage.setItem("view", v); render(true); };
+  const setView = (v) => { state.view = v; localStorage.setItem("view", v); render(true); ensure(); };
   showMenu(r.left, r.bottom + 4, [["Day", () => setView("day")], ["Agenda", () => setView("agenda")]]);
 };
 $("more").onclick = () => {
@@ -1455,17 +1892,18 @@ addEventListener("resize", () => {
 setInterval(() => {
   const now = Date.now(), delayed = now - state.lastTick >= 90000;
   state.lastTick = now;
-  if (delayed || (!state.loading && now - state.loadedAt >= FRESH_FOR)) refresh(true);
+  if (delayed || (!state.loading && now - state.loadedAt >= FRESH_FOR)) ensure(true, true);
   else render();
 }, 60000);
 
 render(true);
+send({ type: "getOutlookAvailable" });
 send({ type: "getTeamsAvailable" });
 if (state.keepOpen) send({ type: "keepOpen", on: true });
 ensure();
 
 // ---------- demo data (used when opened outside the app, e.g. for screenshots) ----------
-function demoData(start) {
+function demoData(start, end) {
   const base = startOfDay(new Date());
   const at = (d, hh, mm) => localIso(new Date(base.getFullYear(), base.getMonth(), base.getDate() + d, hh, mm));
   const ev = (d, s, e, subject, extra) => ({ id: subject + d, subject, start: at(d, ...s), end: at(d, ...e), isAllDay: false,
@@ -1494,6 +1932,7 @@ function demoData(start) {
       if (addDays(base, d).getDay() === 3) events.push(ev(d, [18, 0], [19, 30], "Kids' swimming", { calendarId: "demo-personal", location: "Community pool" }));
     }
   }
-  return { events, categories: { Green: "Preset19", Olive: "Preset21", Plum: "Preset24", Red: "Preset15", Purple: "Preset8", Orange: "Preset2" },
+  return { events: events.filter((ev) => new Date(ev.start) < end && new Date(ev.end) > start),
+    categories: { Green: "Preset19", Olive: "Preset21", Plum: "Preset24", Red: "Preset15", Purple: "Preset8", Orange: "Preset2" },
     calendars: [{ id: "demo-default", name: "Calendar", isDefault: true }, { id: "demo-personal", name: "Personal (Gmail)", color: "LightTeal", isDefault: false }] };
 }

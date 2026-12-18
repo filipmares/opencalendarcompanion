@@ -16,21 +16,19 @@ Calendar, the People org chart, a person's contact card, and Files. All screensh
 
 ## Why this exists
 
-The Microsoft 365 Calendar companion was one of my favorite little apps. It sat on the taskbar, opened instantly, showed my day in color, and had a Join button right where I needed it, all without loading the whole of Outlook. Microsoft is [retiring the Microsoft 365 companion apps](https://learn.microsoft.com/microsoft-365-apps/companions/companion-app-retirement) (People, Files, and Calendar), and they stop working on **December 16, 2026**.
+The Microsoft 365 Calendar companion was one of my favorite little apps. It sat on the taskbar, opened instantly, showed my day in color, and had a Join button right where I needed it, all without loading the whole of Outlook. Microsoft [retired the Microsoft 365 companion apps](https://learn.microsoft.com/microsoft-365-apps/companions/companion-app-retirement) (People, Files, and Calendar) on **December 16, 2026**; they no longer work.
 
 This project is an homage to that fantastic app: a small, faithful, open-source take on it, so the people who loved it have somewhere to go. It is made with love and appreciation for everyone who worked so hard on the Microsoft 365 companion apps. Thank you for building them.
 
 ## Install
 
-1. Download `OpenCompanion-v0.2.0-win-x64.zip` (or `win-arm64`) from [Releases](https://github.com/shanselman/opencalendarcompanion/releases/latest).
+1. Download the latest OpenCompanion zip for your PC (**win-x64** or **win-arm64**) from [Releases](https://github.com/shanselman/opencalendarcompanion/releases/latest).
 2. Unzip it to a permanent, writable folder, for example `%LOCALAPPDATA%\Programs\OpenCompanion`, and run the companion executables you want. Each is one portable, self-contained file: no installer, no admin rights, no .NET install. Keep the executables together in the same folder.
 3. While each is running, right-click its taskbar button and choose **Pin to taskbar**.
 
 System tray icons are **off by default**. In Calendar, People or Files, choose **...** > **System tray and app options…** > **Show system tray icon**. The change takes effect immediately and is remembered separately for each app. The same menu gives you **Start with Windows**, **Keyboard shortcut...**, sign-in, themes, docking and **Exit** even when the icon is hidden.
 
 In People and Files, use **...** > **Docking** to switch between a floating popup and a left or right sidebar. **...** > **Settings** opens the same controls under **Window & docking**, plus **App & appearance** for Match Windows, Light or Dark. Sections start collapsed. Press **Esc** to go back.
-
-Files is available from source until a published release includes `OpenFilesCompanion.exe`.
 
 Each app checks GitHub for a new version a few seconds after it starts, and asks before updating. All companion exes ship in the same zip, so updating from any app updates all files in that folder; running companion apps close for the update, then the app that started it reopens. The updater checks that every required executable exists before installing, and installs the update only if its executables are signed by this app's publisher - an unsigned release, or one signed by anyone else, is refused and nothing on your PC is changed. You can also choose **Check for updates...** from the tray menu or the **...** menu. If the apps are installed in a folder they can't write to (for example Program Files on a managed PC), they don't offer updates; update them by replacing the files. When upgrading manually from Calendar v0.1.x, exit the running apps and extract the new ZIP over your existing Calendar folder to keep its pinned shortcut working.
 
@@ -46,13 +44,14 @@ IT admins can turn off update checks by setting the `DisableUpdateCheck` DWORD t
 
 - **Pin it to the taskbar.** Clicking its taskbar button opens the calendar next to that button; click again (or click away) to tuck it away. Clicking the tray icon opens it next to the tray instead. The popup leaves room for the taskbar, including an auto-hiding taskbar. **Win+Alt+C** reopens it on the last monitor used. Each app sets a stable `AppUserModelID` so taskbar pins keep grouping after folder-renaming updates (see [Known issues](#known-issues) if upgrading from v0.6.0 or earlier).
 - **Day view**: a color-coded timeline that uses your Outlook category colors. It shows a now line, overlapping meetings side by side, and tentative meetings hatched.
-- **Agenda view**: an upcoming list grouped by day.
+- **Agenda view**: an upcoming list grouped by day, showing each event's response and availability when available.
 - **Show or hide all-day events** in **...** > **Settings** > **Display & week**. They're shown by default; hiding them also removes them from search and the week strip's busy-day dots.
 - **Show or hide focus and break time** in **...** > **Settings** > **Display & week**. This hides the focus, break, catch-up and learning blocks that Viva Insights books on your own calendar, in any language; meetings organized by others stay visible.
 - **Show other calendars** in **...** > **Settings** > **Calendars**, such as a personal Gmail calendar shared with or subscribed to in your Microsoft 365 mailbox, family calendars, or colleagues' calendars. Each extra calendar uses its Outlook color, and the event's tooltip names its calendar. Only your main calendar is shown until you pick others; your choice is remembered.
 - **Week strip** with dots on busy days, a month picker, and Today, plus keyboard navigation (arrow keys, `t` for today, `Esc`). **Settings** > **Display & week** can start weeks on Monday and show ISO week numbers; the default is Sunday without numbers, and switching back to Sunday turns the numbers off. Turn off **Show weekends** to see only Monday to Friday; the arrow keys then skip the weekend.
 - **Join** buttons for Teams, Zoom, Webex, Google Meet, other online-meeting links, and any meeting whose location is a URL.
-- **Freshness before Join.** Calendar refreshes after wake and every five minutes. Saved events remain visible during a refresh or network failure, but Join and Copy meeting link stay disabled until verified. A failed refresh shows an explicit warning and **Try again**.
+- **[Clock and meeting countdown](docs/calendar-clock.png)** is on by default. The countdown starts ten minutes before meetings you accept or organize. When you browse a range that excludes today, Calendar loads today separately for the countdown. Click the countdown to join or open the meeting. Select **×** to turn the clock off. In **...** > **Settings** > **Clock**, turn it back on or change the timing, appearance and flashing.
+- **Freshness before Join.** Calendar refreshes after wake and every five minutes. If today's Day view is already loaded, automatic refreshes fetch just today to update **Up next**. The rest of the week stays visible from cache and refreshes when you browse it. Agenda loads the visible week and all 14 days from the selected date. Join and Copy meeting link stay disabled for unverified events; a failed refresh shows a warning and **Try again**.
 - **Search** across subject, location, organizer, and body preview.
 - **Hover over an event** to see its full subject, time, location, and organizer.
 - **Private, personal, and confidential events** show a lock icon, and the tooltip names the Outlook sensitivity.
@@ -62,7 +61,9 @@ IT admins can turn off update checks by setting the `DisableUpdateCheck` DWORD t
 - Follows the Windows light or dark theme, or pick **Light**, **Dark**, **Christmas** (with gently falling snow) or **Pride** from the tray's Theme menu or **Settings** > **App & appearance** (also reachable via **Settings...** in the tray menu). Options to start with Windows (quietly, in the background) and to switch accounts.
 - Closing its taskbar window, or **Exit** under **System tray and app options…**, quits the app.
 
-Read-only by design. Creating or editing events opens Outlook on the web by default. **Settings** > **App & appearance** can switch this to Outlook Classic, which opens the matching appointment directly (if it can't find it, the event opens on the web instead), or to Teams when the Teams app is installed.
+Read-only by design. Choose **Settings** > **App & appearance** > **Open events in** to set the app for opening events and the full calendar. The **...** menu shows one shortcut named for that choice, such as **Open Outlook Web** (the default) or **Open Outlook**.
+
+**Outlook** and **Microsoft Teams** appear when installed. With **Outlook**, **New event** still opens the web editor. If Outlook is unavailable or can't start, Calendar opens the same appointment on the web. **Outlook Classic** opens the matching appointment directly and falls back to the web link if it can't find a match.
 
 **Keep open** in the **...** menu turns the popup into a normal window: it stays open when you click away, and you can drag it by its header to a second monitor. As you drag across displays, the popup snaps to the destination display's scale and fits its work area. Dragging the header of the undocked popup also turns Keep open on.
 

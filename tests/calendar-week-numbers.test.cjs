@@ -43,7 +43,7 @@ function ui(saved = new Map()) {
     icon: () => ({}), eventsOn: () => [], refresh: () => {}, send: () => {},
     toggleAllDay: () => {}, toggleFocusTime: () => {}, toggleKeepOpen: () => {},
     toggleCalendar: () => {}, setOpener: () => {}, setDock: () => {}, setDockCompact: () => {}, setTheme: () => {},
-    eventOpener: () => "web", hideTooltip: () => {}, needsPeek: () => false,
+    eventOpener: () => "web", hideTooltip: () => {}, renderClock: () => {}, needsPeek: () => false,
   });
   const run = (code) => vm.runInContext(code, context);
   context.render = () => { run("renderWeek()"); if (run("state.settingsOpen")) run("renderSettings()"); };
